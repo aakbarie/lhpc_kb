@@ -54,14 +54,18 @@ one away or try an alternative.
 | Configuration | hit@1 | recall@3 | recall@8 | MRR |
 | --- | --- | --- | --- | --- |
 | Vector search alone | 0.42 | 0.82 | 0.90 | 0.63 |
-| + title and passage BM25 | 0.47 | | | |
-| + pinned letters | 0.60 | | | |
+| + title BM25 | 0.42 | 0.81 | 0.90 | 0.62 |
+| + passage BM25 | 0.47 | 0.78 | 0.90 | 0.64 |
+| + pinned letters | 0.60 | 0.82 | 0.92 | 0.73 |
 | + currency and as-of | 0.93 | 0.90 | 0.92 | 0.93 |
 | **+ program map (shipped)** | **0.95** | **0.95** | **0.96** | **0.97** |
-| Shipped, without passage BM25 | 0.63 | | | |
-| Shipped, + graph spreading (PageRank, 0.1 to 1.0) | 0.60 to 0.95 | | | |
+| Shipped, without passage BM25 | 0.95 | 0.95 | 0.95 | 0.97 |
+| Shipped, + graph spreading at 0.25 / 1.0 | 0.93 / 0.91 | 0.95 | 0.96 | 0.95 / 0.94 |
+| Shipped, nomic with its task prefixes | 0.95 | 0.95 | 0.96 | 0.96 |
+| Shipped, EmbeddingGemma 270M | 0.95 | 0.95 | 0.97 | 0.97 |
+| Shipped, all three embeddings fused | 0.95 | 0.95 | 0.96 | 0.97 |
 
-Median 148 ms per question on the development Mac (Apple silicon), 210 ms
+Median 148 ms per question on the development Mac (Apple silicon), 231 ms
 at worst, with the query embedded locally.
 
 What the numbers say:
@@ -71,12 +75,18 @@ What the numbers say:
   time, because the replaced letter usually says the same thing in older
   words.
 - **Graph spreading did not help.** Personalised PageRank over the citation
-  and supersession graph never beat the shipped ranking at any weight, and
-  hurt at larger ones. It is off; the graph does its work through the
-  explicit currency rules instead.
-- **BM25 earns its place.** Production systems often switch keyword search
-  off. Here, removing it costs 32 points of hit@1, since APL questions
-  name programs, forms and acronyms that embeddings blur.
+  and supersession graph never beat the shipped ranking, and hurt at larger
+  weights. It is off; the graph does its work through the explicit currency
+  rules instead.
+- **The embedder is not the limit.** Two other setups rank better on their
+  own (0.47 and 0.49 hit@1 against 0.42), but with the rest of the pipeline
+  all three reach 0.95, and fusing them changes nothing. Telling a better
+  embedder or a different search engine apart needs a harder question set.
+- **Passage BM25 is cheap insurance.** It lifts vector search alone, and
+  adds nothing once currency and pins are on, on this set. It stays on: it
+  costs about 10 ms, and exact identifiers such as form numbers and code
+  sets, which these questions barely test, are where keyword search is
+  strongest.
 
 The set is small, and the program map was written with some of these
 questions in view, so treat the last rows as an upper bound. To reproduce:
