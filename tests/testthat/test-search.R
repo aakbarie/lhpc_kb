@@ -232,6 +232,29 @@ test_that("a flattened table is not quoted as a sentence", {
   expect_false(tableish("12 34 56"))
 })
 
+test_that("a model that fails rests only itself, and a lane that cannot be used is never embedded for", {
+  # Nothing listens on port 9: every call fails at once.
+  cfg <- list(embed_provider = "ollama", embed_model = "main-model", ollama_base_url = "http://127.0.0.1:9")
+  old <- .search_cache$embed_down
+  on.exit(.search_cache$embed_down <- old)
+  .search_cache$embed_down <- list()
+  expect_null(embed_question("x", cfg, "optional-model"))
+  expect_s3_class(.search_cache$embed_down[["optional-model"]], "POSIXct")
+  expect_null(.search_cache$embed_down[["main-model"]])        # the main model is not rested by it
+  # A lane that is not built has no path, so search skips it before embedding.
+  dir <- withr::local_tempdir()
+  idx <- list(cfg = list(store_path = file.path(dir, "index.duckdb"), embed_model_2 = "gemma-x"))
+  expect_null(side_lane_path(idx, "gemma"))
+})
+
+test_that("lanes.R loads what it needs when sourced on its own", {
+  out <- system2(file.path(R.home("bin"), "Rscript"),
+                 c("-e", shQuote(sprintf("source('%s'); cat(exists('kb_config'), exists('%%||%%'))",
+                                         file.path(root, "R", "lanes.R")))),
+                 stdout = TRUE, stderr = FALSE)
+  expect_equal(tail(out, 1), "TRUE TRUE")
+})
+
 test_that("a second lane is searched only when it matches the index and the model", {
   dir <- withr::local_tempdir()
   cfg <- list(store_path = file.path(dir, "index.duckdb"), embed_model_2 = "gemma-x")

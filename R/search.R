@@ -680,19 +680,23 @@ normalize_question <- function(q, idx, short_words = 3) {
 embed_question <- function(text, cfg, model = NULL) {
   if (identical(cfg$embed_provider, "ollama") || !is.null(model)) {
     model <- model %||% (if (nzchar(cfg$embed_model)) cfg$embed_model else "nomic-embed-text")
-    # After a failure, rest for a minute rather than make every search wait
-    # out the timeout; search runs on words alone meanwhile, and says so.
-    if (!is.null(.search_cache$embed_down) && Sys.time() < .search_cache$embed_down) return(NULL)
+    # After a failure, rest that model for a minute rather than make every
+    # search wait out the timeout; search runs without it meanwhile, and
+    # says so if it was the only one. Kept per model, so an optional second
+    # model that is missing never rests the main one.
+    if (!is.list(.search_cache$embed_down)) .search_cache$embed_down <- list()
+    down <- .search_cache$embed_down[[model]]
+    if (!is.null(down) && Sys.time() < down) return(NULL)
     r <- tryCatch(
       httr2::request(paste0(sub("/+$", "", cfg$ollama_base_url), "/api/embed")) |>
         httr2::req_body_json(list(model = model, input = as.list(text), keep_alive = -1)) |>
         httr2::req_timeout(8) |> httr2::req_perform() |> httr2::resp_body_json(simplifyVector = TRUE),
       error = function(e) NULL)
     if (is.null(r) || is.null(r$embeddings)) {
-      .search_cache$embed_down <- Sys.time() + 60
+      .search_cache$embed_down[[model]] <- Sys.time() + 60
       return(NULL)
     }
-    .search_cache$embed_down <- NULL
+    .search_cache$embed_down[[model]] <- NULL
     return(r$embeddings)
   }
   tryCatch(kb_embedder(cfg)(text), error = function(e) NULL)
@@ -712,7 +716,11 @@ vector_lane <- function(idx, qv, max_issued = NULL) {
 
 #' The same scan over a second lane's table, attached read-only. NULL when
 #' the lane is not built, or does not match this index and model.
-side_lane <- function(idx, tag, qv, max_issued = NULL) {
+#' The file a second lane is searched from, or NULL when there is none to
+#' search: not built, built with another model, or older than the index.
+#' Checked before the question is embedded for that lane, so a lane that
+#' cannot be used never costs a call to its model.
+side_lane_path <- function(idx, tag) {
   path <- lane_path(idx$cfg, tag)
   if (!file.exists(path)) path <- file.path(dirname(idx$cfg$store_path), "experiments", paste0(tag, ".duckdb"))
   if (!file.exists(path)) return(NULL)
@@ -728,6 +736,12 @@ side_lane <- function(idx, tag, qv, max_issued = NULL) {
     }
     if (!isTRUE(.search_cache$lane_ok[[tag]])) return(NULL)
   }
+  path
+}
+
+side_lane <- function(idx, tag, qv, max_issued = NULL) {
+  path <- side_lane_path(idx, tag)
+  if (is.null(path)) return(NULL)
   alias <- paste0("x_", gsub("[^a-z0-9]", "_", tolower(tag)))
   have <- dbGetQuery(idx$con, "SELECT database_name FROM duckdb_databases()")$database_name
   if (!alias %in% have) dbExecute(idx$con, sprintf("ATTACH '%s' AS %s (READ_ONLY)", path, alias))
@@ -1125,7 +1139,7 @@ search_letters <- function(question, idx = apl_index(), k = 8, opts = search_opt
     spec <- VECTOR_LANES[[lane]]
     if (is.null(spec)) next
     model <- lane_model_for(spec, idx$cfg)
-    if (!identical(lane, "main") && !nzchar(model %||% "")) next
+    if (!identical(lane, "main") && (!nzchar(model %||% "") || is.null(side_lane_path(idx, lane)))) next
     v_q <- embed_question(paste0(spec$query_prefix, norm$text), idx$cfg, model)
     if (is.null(v_q)) next
     v_q <- v_q[1, ]
