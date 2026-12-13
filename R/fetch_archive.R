@@ -104,6 +104,21 @@ archive_get <- function(url, sha256, mirror_file, dest, delay = 1, refresh = FAL
   file.rename(tmp, dest)
 }
 
+#' The inbox: PDFs saved by hand from DHCS, for letters the archive has not
+#' captured. Matched by the APL id in the file name, whatever DHCS called it
+#' ("APL26-005.pdf", "apl-26-005.pdf", "APL 26-005 (1).pdf").
+inbox_dir <- function() Sys.getenv("KB_APL_INBOX", file.path(dirname(kb_paths()$catalog), "inbox"))
+
+inbox_file <- function(policy_number, dir = inbox_dir()) {
+  if (!dir.exists(dir)) return("")
+  id <- sub("^APL\\s*", "", policy_number)                     # "26-005"
+  rx <- sprintf("(?i)apl[ _-]?%s[ _-]?%s(?![0-9])", substr(id, 1, 2), substr(id, 4, 6))
+  f <- list.files(dir, pattern = "\\.pdf$", ignore.case = TRUE, full.names = TRUE)
+  f <- f[grepl(rx, basename(f), perl = TRUE)]
+  f <- f[vapply(f, pdf_whole, logical(1))]
+  if (length(f)) f[1] else ""
+}
+
 archive_fetch <- function(plan, limit = NULL, refresh = FALSE) {
   cat <- archive_catalog(plan)
   if (!is.null(limit)) cat <- head(cat, limit)
@@ -118,13 +133,28 @@ archive_fetch <- function(plan, limit = NULL, refresh = FALSE) {
 
   keep <- logical(nrow(cat))
   for (i in seq_len(nrow(cat))) {
+    dest <- file.path(dir, cat$filename[i])
+    if (!nzchar(cat$.archive_url[i])) {
+      # Listed by DHCS, not captured by the archive: only a copy saved by
+      # hand can supply it.
+      f <- inbox_file(cat$policy_number[i])
+      keep[i] <- (!refresh && pdf_whole(dest)) ||
+                 (nzchar(f) && file.copy(f, dest, overwrite = TRUE))
+      next
+    }
     keep[i] <- archive_get(cat$.archive_url[i], cat$.sha256[i],
                            if (nzchar(mirror) && nzchar(cat$.mirror[i]))
                              file.path(mirror, cat$.mirror[i]) else "",
                            file.path(dir, cat$filename[i]), delay, refresh)
     if (i %% 50 == 0) message("  ", i, "/", nrow(cat))
   }
-  if (any(!keep))
-    message("  ", sum(!keep), " document(s) not fetched; run again to retry")
+  manual <- !keep & !nzchar(cat$.archive_url)
+  if (any(manual)) {
+    message("  ", sum(manual), " letter(s) DHCS lists are not in the Internet Archive yet.\n",
+            "  Save each PDF from DHCS in your browser into ", inbox_dir(), " and run again:")
+    for (i in which(manual)) message("    ", cat$policy_number[i], "  ", cat$source_url[i])
+  }
+  if (any(!keep & !manual))
+    message("  ", sum(!keep & !manual), " document(s) not fetched; run again to retry")
   cat[keep, CATALOG_COLS, drop = FALSE]
 }

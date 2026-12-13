@@ -306,6 +306,37 @@ implements_edges <- function(cfg) {
   agg[, c("source", "target", "relationship_type", "weight", "directed", "evidence")]
 }
 
+#' Every other APL a letter's own text mentions -> `cites` edges, APL -> APL.
+#'
+#' implements_edges() deliberately skips the state letters themselves: a
+#' plan policy IMPLEMENTS an APL, a letter does not implement another
+#' letter. But letters do refer to one another constantly ("as described in
+#' APL 21-004"), and without those references a corpus of state guidance is
+#' a set of disconnected supersession chains, where no ranking can use the
+#' graph. Edges run between APL nodes, the letter's identity, so a passage
+#' from the letter and the letter's place in the network share one key.
+cites_edges <- function(cfg) {
+  if (!file.exists(cfg$store_path)) return(NULL)
+  con <- dbConnect(duckdb(), cfg$store_path, read_only = TRUE, array = "matrix")
+  on.exit(dbDisconnect(con, shutdown = TRUE))
+  rows <- dbGetQuery(con, "
+    SELECT policy_number, text FROM chunks
+    WHERE plan_id = 'dhcs_apl' AND regexp_matches(text, '(?i)APL\\s*#?\\s*[0-9]{2}[- ][0-9]{3}')")
+  if (!nrow(rows)) return(NULL)
+  self <- vapply(apl_ids(rows$policy_number), function(x) x[1] %||% NA_character_, "")
+  ids <- apl_ids(rows$text)
+  n <- lengths(ids)
+  out <- data.frame(source = rep(self, n), target = unlist(ids), stringsAsFactors = FALSE)
+  out <- out[!is.na(out$source) & out$source != out$target, , drop = FALSE]
+  if (!nrow(out)) return(NULL)
+  out$weight <- 1
+  agg <- aggregate(list(weight = out$weight),
+                   by = list(source = node_id("apl", out$source),
+                             target = node_id("apl", out$target)), FUN = sum)
+  agg$relationship_type <- "cites"; agg$directed <- TRUE; agg$evidence <- "text"
+  agg[, c("source", "target", "relationship_type", "weight", "directed", "evidence")]
+}
+
 #' Documents on the same subject, linked by shared distinctive title terms.
 #'
 #' Deliberately cheap and deliberately capped: an inverted index over title
@@ -377,15 +408,19 @@ build_graph <- function(cfg = kb_config(), mine_text = TRUE, csv = TRUE) {
   n <- graph_nodes(catalog, reg)
   edges <- list(structural_edges(catalog), supersede_edges(catalog),
                 declared_supersede_edges(reg))
-  if (mine_text) edges <- c(edges, list(implements_edges(cfg)))
+  if (mine_text) edges <- c(edges, list(implements_edges(cfg), cites_edges(cfg)))
   edges <- c(edges, list(similar_topic_edges(catalog)))
   edges <- do.call(rbind, Filter(Negate(is.null), edges))
   edges <- merge_edge_evidence(edges)
   edges <- check_supersession_direction(edges, apl_issue_dates(catalog, reg))
 
-  # Mint an APL node for every APL referenced by anything, so no edge dangles.
-  apl_keys <- unique(sub("^apl:", "",
-                         grep("^apl:", c(edges$source, edges$target), value = TRUE)))
+  # Mint an APL node for every APL referenced by anything, so no edge
+  # dangles, and for every letter in the catalog, so a letter nothing cites
+  # still has a place to be found from.
+  in_catalog <- unlist(apl_ids(catalog$policy_number[catalog$doc_kind == "apl"]))
+  apl_keys <- unique(c(sub("^apl:", "",
+                           grep("^apl:", c(edges$source, edges$target), value = TRUE)),
+                       in_catalog))
   apl_nodes <- if (length(apl_keys)) {
     lab <- catalog$title[match(paste0("APL ", apl_keys), catalog$policy_number)]
     data.frame(id = node_id("apl", apl_keys), kind = "apl", plan_id = "dhcs_apl",

@@ -67,6 +67,24 @@ kb_readiness <- function(cfg = kb_config()) {
     "Fetch and ingest the corpus: Rscript -e 'source(\"R/fetch.R\"); fetch_all()' then Rscript -e 'source(\"R/ingest.R\"); ingest_all()'",
     "instrument")
 
+  # --- APL currency: letters DHCS lists that the corpus does not have --------
+  man <- file.path(root, "plans", "manifests", "dhcs_apl_archive.json")
+  if (file.exists(man)) {
+    docs <- jsonlite::fromJSON(man, simplifyDataFrame = TRUE)$documents
+    have <- vapply(seq_len(nrow(docs)), function(i) file.exists(file.path(cfg$pdf_dir, "dhcs_apl",
+      paste0(safe_name(paste(docs$policy_number[i], docs$title[i])), ".pdf"))), logical(1))
+    lacking <- docs[!have & !nzchar(docs$archive_url), , drop = FALSE]
+    newest <- if (nrow(lacking)) max(lacking$date_published) else ""
+    rows$apl_current <- readiness_row("apl_current", "Newest All Plan Letters",
+      if (!nrow(lacking)) "ok" else "missing",
+      if (!nrow(lacking)) sprintf("every letter DHCS lists is in the corpus (%d)", sum(have))
+      else sprintf("%d letter(s) DHCS lists are not in the corpus, the newest issued %s (%s)",
+                   nrow(lacking), newest, paste(utils::head(rev(sort(lacking$policy_number)), 3), collapse = ", ")),
+      "Answers and search cannot draw on these letters; a letter they supersede still shows as superseded, by name.",
+      "Save the PDFs from DHCS into data/inbox/, then fetch_all(\"dhcs_apl\") and ingest_all(). python3 scripts/refresh_apl_manifest.py lists the links.",
+      "instrument")
+  }
+
   # --- source PDFs ----------------------------------------------------------
   pdfs <- if (dir.exists(cfg$pdf_dir))
     list.files(cfg$pdf_dir, pattern = "\\.pdf$", recursive = TRUE, ignore.case = TRUE)

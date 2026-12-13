@@ -15,3 +15,6 @@
 data/
 analytics/data/
 *.part
+
+# Python bytecode
+__pycache__/

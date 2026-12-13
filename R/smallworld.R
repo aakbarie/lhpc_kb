@@ -57,7 +57,7 @@ local({
 # department hub, and a hub makes every path look short while connecting
 # nothing a reader would call related. Including them would report a
 # small-world graph that does not help retrieval at all.
-SEMANTIC_EDGES <- c("implements", "supersedes", "similar_topic", "shortcut")
+SEMANTIC_EDGES <- c("implements", "cites", "supersedes", "similar_topic", "shortcut")
 
 #' The retrieval-relevant subgraph as an undirected igraph.
 sw_graph <- function(cfg = kb_config(), types = SEMANTIC_EDGES) {

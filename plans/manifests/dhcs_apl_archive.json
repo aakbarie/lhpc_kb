@@ -5,6 +5,222 @@
  "method": "Internet Archive (Wayback Machine) captures of the DHCS PDFs, enumerated by apl_agent catalog.py from the archived All Plan Letters page. No request goes to dhcs.ca.gov. sha256 pins the exact bytes of a capture verified as a whole PDF.",
  "documents": [
   {
+   "policy_number": "APL 26-021",
+   "title": "APL 26-021: Non-Emergency Medical and Non-Medical Transportation Services and Related Travel Expenses (Supersedes APL 22-008)",
+   "date_published": "2026-11-23",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl26-021-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2026/APL26-021/APL26-021.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 26-020",
+   "title": "APL 26-020: Field Medicine Provider: Participation in Managed Care (Supersedes APL 24-001)",
+   "date_published": "2026-10-29",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl26-020-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2026/APL26-020/APL26-020.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 26-019",
+   "title": "APL 26-019: Dyadic Services (Supersedes APL 22-029)",
+   "date_published": "2026-10-01",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl26-019-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2026/APL26-019/APL26-019.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 26-018",
+   "title": "APL 26-018: Federal Reimbursement Limitation on Gender-Affirming Care Services for Youth",
+   "date_published": "2026-09-30",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl-26-018-gac-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2026/APL26-018/APL26-018.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 26-017",
+   "title": "APL 26-017: Provider Dispute Resolution Mechanism and Reporting Requirements",
+   "date_published": "2026-09-16",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl26-017-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2026/APL26-017/APL26-017.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 26-016",
+   "title": "APL 26-016: California Children\u2019s Services Members with Unsatisfactory Immigration Status: Requirements Pertaining to the Adult Expansion Population and Requirements pertaining to the UIS Transition to Medi-Cal FFS",
+   "date_published": "2026-09-01",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl26-016-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2026/APL26-016/APL26-016.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 26-014",
+   "title": "APL 26-014: Responsibilities for Annual Cognitive Health Assessment for Eligible Members 65 Years of Age or Older (Supersedes APL 22-025)",
+   "date_published": "2026-07-01",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl-26-014-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2026/APL26-014/APL26-014.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 26-013",
+   "title": "APL 26-013: H.R. 1 \u2013 Federal Payment to Prohibited Entities \u2013 Important Update: End of One\u2013Year Restriction on Federal Payments",
+   "date_published": "2026-06-23",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl-26-013-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2026/APL26-013/APL26-013.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 26-012",
+   "title": "APL 26-012: Intermediate Care Facilities For Individuals With Developmental Disabilities \u2013 Long-Term Care Benefit Under Managed Care (Supersedes APL 24-011)",
+   "date_published": "2026-06-10",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl-26-012-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2026/APL26-012/APL26-012.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 26-011",
+   "title": "APL 26-011: Subacute Care Facilities \u2013 Long-Term Care Benefit Under Managed Care (Supersedes APL 24-010)",
+   "date_published": "2026-06-10",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl-26-011-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2026/APL26-011/APL26-011.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 26-010",
+   "title": "APL 26-010: Skilled Nursing Facilities \u2014 Long Term Care Benefit Under Managed Care (Supersedes APL 24-009)",
+   "date_published": "2026-06-10",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl-26-010-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2026/APL26-010/APL26-010.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 26-009",
+   "title": "APL 26-009: Private Duty Nursing Case Management Responsibilities For Medi-Cal Eligible Members Under The Age of 21 (Supersedes APL 20-012)",
+   "date_published": "2026-06-01",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl-26-009-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2026/APL26-009/APL26-009.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 26-008",
+   "title": "APL 26-008: Interoperability Final Rules, Including Prior Authorization Requirements (Supersedes APL 22-026)",
+   "date_published": "2026-05-12",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl-26-008-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2026/APL26-008/APL26-008.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 26-007",
+   "title": "APL 26-007: Medi-Cal Managed Care Plan Guidance on Network Provider Agreements (Supersedes APL 19-001)",
+   "date_published": "2026-04-24",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/file-189185-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2026/APL26-007/APL26-007.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 26-005",
+   "title": "APL 26-005: Maternity Services for Pregnant and Postpartum Medi-Cal Members (Supersedes APLs 00-012, 18-022, and Policy Letters 98-006, 98-010, and 12-003)",
+   "date_published": "2026-03-25",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl26-005-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2026/APL26-005/APL26-005.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 26-006",
+   "title": "APL 26-006: Skilled Nursing Facility Workforce Quality Incentive Program (Supersedes APL 25-002)",
+   "date_published": "2026-03-20",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl-26-006-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2026/APL26-006/APL26-006.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 26-004",
+   "title": "APL 26-004: Medi-Cal Managed Care Plan Responsibilities For Behavioral Health Data-Sharing",
+   "date_published": "2026-03-16",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/file-193980-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2026/APL26-004/APL26-004.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 26-003",
+   "title": "APL 26-003: Quality Measures For Encounter Data Update: Quality Measures For Encounter Data 2.0 (Supersedes APL 14-020)",
+   "date_published": "2026-03-13",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/file-193996-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2026/APL26-003/APL26-003.pdf",
+   "status": "not archived"
+  },
+  {
    "policy_number": "APL 26-002",
    "title": "APL 26-002: Medi-Cal Managed Care Plan Responsibilities for Non-Specialty Mental Health Services (Supersedes APL 22-006)",
    "date_published": "2026-02-02",
@@ -27,6 +243,42 @@
    "mirror_path": "2026/APL26-001/APL26-001.pdf"
   },
   {
+   "policy_number": "APL 25-017",
+   "title": "APL 25-017: 2025-2027 Medi-Cal Managed Care Health Plan MEDS/834 Cutoff and Processing Schedule",
+   "date_published": "2025-12-26",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/file-193916-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2025/APL25-017/APL25-017.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 25-016",
+   "title": "APL 25-016: Alternative Format Selection For Members With Visual Impairments (Supersedes APL 22-002)",
+   "date_published": "2025-11-13",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl25-016-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2025/APL25-016/APL25-016.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 25-015",
+   "title": "APL 25-015: Data Sharing and Quality Rate Production for Directed Payment Initiatives and Alternative Payment Methodology Programs",
+   "date_published": "2025-10-02",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl25-015-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2025/APL25-015/APL25-015.pdf",
+   "status": "not archived"
+  },
+  {
    "policy_number": "APL 25-014",
    "title": "APL 25-014: Update to Provider Directory Requirements",
    "date_published": "2025-09-26",
@@ -47,6 +299,18 @@
    "archive_timestamp": "20260314062044",
    "sha256": "3a3c6db3342fd937551ebe0dd9990b15aad1a2058cd7f2d9eaf52b6f8a855d82",
    "mirror_path": "2025/APL25-013/APL25-013.pdf"
+  },
+  {
+   "policy_number": "APL 25-012",
+   "title": "APL 25-012: Targeted Provider Rate Increases",
+   "date_published": "2025-08-19",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl25-012-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2025/APL25-012/APL25-012.pdf",
+   "status": "not archived"
   },
   {
    "policy_number": "APL 25-010",
@@ -410,6 +674,18 @@
    "archive_timestamp": "20250118105510",
    "sha256": "3d0465c2e4d897b4df7150d67756e559e6ee56e97a0991e038e99f01e6b8c0fb",
    "mirror_path": "2023/APL23-032/APL23-032.pdf"
+  },
+  {
+   "policy_number": "APL 23-031",
+   "title": "APL 23-031: Medi-Cal Managed Care Plan Implementation of Primary Care Provider Assignment for the Age 26-49 Adult Expansion Transition",
+   "date_published": "2023-12-20",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl-23-031-adult-expansion-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2023/APL23-031/APL23-031.pdf",
+   "status": "not archived"
   },
   {
    "policy_number": "APL 23-030",
@@ -993,6 +1269,18 @@
    "archive_timestamp": "20220708130302",
    "sha256": "29724bdac3ed11547310dd451a316abba470205da75662028f72f5aa0aff985b",
    "mirror_path": "2022/APL22-010/APL22-010.pdf"
+  },
+  {
+   "policy_number": "APL 22-009",
+   "title": "APL 22-009: COVID-19 Guidance for Medi-Cal Managed Care Health Plans- RETIRED",
+   "date_published": "2022-06-13",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl-22-009-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "2022/APL22-009/APL22-009.pdf",
+   "status": "not archived"
   },
   {
    "policy_number": "APL 22-008",
@@ -4999,6 +5287,54 @@
    "mirror_path": "1998/APL98-003/MMCDAPL98003.pdf"
   },
   {
+   "policy_number": "APL 26-015",
+   "title": "APL 26-015: Immunization Requirements (Supersedes APL 24-008)",
+   "date_published": "",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl-26-015/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "unknown/APL26-015/APL26-015.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 25-011",
+   "title": "APL 25-011: H.R. 1 \u2013 Federal Payments to Prohibited Entities",
+   "date_published": "",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl25-011-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "unknown/APL25-011/APL25-011.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 21-010",
+   "title": "APL 21-010: Medi-Cal COVID-19 Vaccination Incentive Program APL 21-010 Attachments: Attachment A: Vaccination Incentive Program \u2013 Health Plan Outcome Metrics Attachment B: Direct Member Incentives Reimbursement Template",
+   "date_published": "",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl-21-010-vaccine-incentive-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "unknown/APL21-010/APL21-010.pdf",
+   "status": "not archived"
+  },
+  {
+   "policy_number": "APL 20-011",
+   "title": "APL 20-011: Governor\u2019s Executive Order N-55-20 in Response to COVID-19",
+   "date_published": "",
+   "doc_kind": "apl",
+   "source_url": "https://www.dhcs.ca.gov/file/apl-20-011-eo-revision-pdf/",
+   "archive_url": "",
+   "archive_timestamp": "",
+   "sha256": "",
+   "mirror_path": "unknown/APL20-011/APL20-011.pdf",
+   "status": "not archived"
+  },
+  {
    "policy_number": "APL 20-010",
    "title": "APL 20-010: RETRACTED",
    "date_published": "",
@@ -6487,6 +6823,141 @@
     "letter text",
     "list page"
    ]
+  },
+  {
+   "newer": "APL 26-003",
+   "older": "APL 14-020",
+   "newer_issued": "2026-03-13",
+   "older_issued": "2014-12-23",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 26-005",
+   "older": "APL 00-012",
+   "newer_issued": "2026-03-25",
+   "older_issued": "2000-12-22",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 26-005",
+   "older": "APL 18-022",
+   "newer_issued": "2026-03-25",
+   "older_issued": "2018-12-19",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 26-006",
+   "older": "APL 25-002",
+   "newer_issued": "2026-03-20",
+   "older_issued": "2025-01-13",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 26-007",
+   "older": "APL 19-001",
+   "newer_issued": "2026-04-24",
+   "older_issued": "2019-01-17",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 26-008",
+   "older": "APL 22-026",
+   "newer_issued": "2026-05-12",
+   "older_issued": "2022-11-29",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 26-009",
+   "older": "APL 20-012",
+   "newer_issued": "2026-06-01",
+   "older_issued": "2020-05-15",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 26-010",
+   "older": "APL 24-009",
+   "newer_issued": "2026-06-10",
+   "older_issued": "2024-09-16",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 26-011",
+   "older": "APL 24-010",
+   "newer_issued": "2026-06-10",
+   "older_issued": "2024-09-16",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 26-012",
+   "older": "APL 24-011",
+   "newer_issued": "2026-06-10",
+   "older_issued": "2024-09-16",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 26-014",
+   "older": "APL 22-025",
+   "newer_issued": "2026-07-01",
+   "older_issued": "2022-11-28",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 26-015",
+   "older": "APL 24-008",
+   "newer_issued": "",
+   "older_issued": "2024-06-21",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 26-019",
+   "older": "APL 22-029",
+   "newer_issued": "2026-10-01",
+   "older_issued": "2022-12-27",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 26-020",
+   "older": "APL 24-001",
+   "newer_issued": "2026-10-29",
+   "older_issued": "2024-01-12",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 26-021",
+   "older": "APL 22-008",
+   "newer_issued": "2026-11-23",
+   "older_issued": "2022-05-18",
+   "sources": [
+    "list page"
+   ]
   }
  ],
  "supersession_other_series": [
@@ -6651,6 +7122,38 @@
    "sources": [
     "apl_agent catalog"
    ]
+  },
+  {
+   "newer": "APL 26-005",
+   "older": "PL 12-003",
+   "newer_issued": "2026-03-25",
+   "older_issued": "",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 26-005",
+   "older": "PL 98-006",
+   "newer_issued": "2026-03-25",
+   "older_issued": "",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 26-005",
+   "older": "PL 98-010",
+   "newer_issued": "2026-03-25",
+   "older_issued": "",
+   "sources": [
+    "list page"
+   ]
   }
- ]
+ ],
+ "refreshed": {
+  "list_snapshot": "20261209010652",
+  "on": "2026-12-13",
+  "added": 28
+ }
 }
