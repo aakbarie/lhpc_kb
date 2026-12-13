@@ -51,3 +51,18 @@ test_that("DiD needs a panel and says so when it has none", {
   expect_false(is.null(estimate_did(df)))
   expect_null(estimate_did(df[, setdiff(names(df), "adopter")]))
 })
+
+# A fresh clone has no Synthea cohort. The fallback must still be a fair
+# test of the estimator — confounded, satisfiable, recoverable — and must
+# say what it is, because its distributions are invented.
+test_that("without the Synthea cohort, the parametric fallback is labelled and still recovers the effect", {
+  df <- simulate_from_cohort(n = 900, true_effect = -9, seed = 42,
+                             path = file.path(tempdir(), "no-such-cohort.csv"))
+  expect_equal(unique(df$cohort_source), "parametric")
+  r <- run_analysis(df, true_effect = -9)
+  expect_false(isTRUE(r$blocked))
+  expect_equal(r$frame$cohort_source, "parametric")
+  expect_gt(r$psm$naive, 5)            # the confound is still there
+  expect_true(r$recovered)
+  expect_lt(r$psm$worst_balance, 0.1)
+})

@@ -28,7 +28,7 @@ local({
   d <- normalizePath(getwd(), winslash = "/")
   while (!file.exists(file.path(d, "plans", "registry.yml")) && dirname(d) != d)
     d <- dirname(d)
-  for (f in c("fetch_common.R", "config.R", "causalytics_theme.R"))
+  for (f in c("fetch_common.R", "config.R", "causalytics_theme.R", "readiness.R"))
     source(file.path(d, "R", f))
   for (f in c("passport.R", "ledger.R", "independence.R", "cases.R",
               "assistant.R", "policies.R", "search.R", "intake.R"))
@@ -37,12 +37,27 @@ local({
 
 # Serve the corpus PDFs read-only so a citation can open the source at the
 # cited page. Same anchor the citation uses, so the two cannot disagree.
-shiny::addResourcePath("corpus", kb_config()$pdf_dir)
+# The folder is created if absent: addResourcePath() refuses a missing
+# directory, and on a fresh clone that refusal stopped the app before it
+# could say why. Links are only drawn for files that exist (pdf_exists()).
+local({
+  pdf_dir <- kb_config()$pdf_dir
+  dir.create(pdf_dir, recursive = TRUE, showWarnings = FALSE)
+  shiny::addResourcePath("corpus", pdf_dir)
+})
 
 ledger_init()
 OPERATOR <- Sys.getenv("KB_OPERATOR", "a.rivera")
 SPEC <- instrument_spec("grievance-timeliness")
-SPEC_VERSION <- passport("grievance-timeliness")$spec_sha256
+# The spec hash, not the full passport: the passport needs the NIST catalog,
+# which the app never displays and a fresh clone does not have.
+SPEC_VERSION <- spec_sha256("grievance-timeliness")
+
+# What this installation has. Printed to the console now, shown as a banner
+# and a Status page in the app, and consulted wherever a feature depends on
+# a component — so a missing store reads as "not built", never as "no match".
+READY <- kb_readiness()
+readiness_report(READY, "instrument")
 
 # Causalytics identity — the tokens and component patterns from
 # ../causalytics/styles.css, not an approximation of the rendered site. Two
@@ -104,6 +119,7 @@ ui <- page_sidebar(
     hr(style = paste0("border-color:", CAU$line, ";opacity:1;")),
     uiOutput("chain_status")
   ),
+  uiOutput("readiness_banner"),
   uiOutput("case_header"),
   navset_card_tab(
     nav_panel("1 · Identify", uiOutput("identify")),
@@ -112,11 +128,17 @@ ui <- page_sidebar(
     nav_panel("4 · Decide",   uiOutput("decide")),
     nav_panel("5 · Prove",    uiOutput("prove")),
     nav_panel("Assist",       uiOutput("assist")),
-    nav_panel("Policy Search", uiOutput("policy_search"))
+    nav_panel("Policy Search", uiOutput("policy_search")),
+    nav_panel("Status",       uiOutput("status_page"))
   )
 )
 
 server <- function(input, output, session) {
+  ready_now <- reactiveVal(READY)
+  observeEvent(input$readiness_recheck, ready_now(kb_readiness()))
+  output$readiness_banner <- renderUI(readiness_banner(ready_now(), "instrument"))
+  output$status_page <- renderUI(readiness_panel(ready_now(), "instrument"))
+
   cases <- SYNTHETIC_CASES()
   selected <- reactiveVal(cases$case_id[1])
   bump <- reactiveVal(0)                       # forces re-read after a write
@@ -246,7 +268,14 @@ server <- function(input, output, session) {
       list(n = "Claims history", s = "unavailable", d = "no connector configured in this deployment"),
       list(n = "Authorizations", s = "unavailable", d = "no connector configured in this deployment"),
       list(n = "Call recordings", s = "unavailable", d = "no connector configured in this deployment"),
-      list(n = "Policy corpus", s = "connected", d = "106,417 passages across 16 plans"))
+      # Read from the store, not written in: a fixed count here said
+      # "connected" on installations that had no corpus at all.
+      local({
+        r <- ready_now(); row <- r[r$id == "store", ]
+        if (ready(r, "store")) list(n = "Policy corpus", s = "connected", d = row$detail)
+        else list(n = "Policy corpus", s = "unavailable",
+                  d = "not built on this installation — see the Status tab")
+      }))
     tagList(
       p(class = "text-muted",
         "Pull each source in one pass and label what could not be reached. An unavailable system is shown, never silently omitted — a case decided on partial evidence must show which part was missing."),
@@ -265,6 +294,8 @@ server <- function(input, output, session) {
     tagList(
       p(class = "text-muted",
         "The authorized framework and its clocks. Gate text is retrieved from the policy corpus with its source; the instrument does not paraphrase policy."),
+      readiness_notice(ready_now(), "store",
+        "Gate clocks and statuses below are computed from the instrument spec and the ledger and are complete. The policy passage that each gate cites cannot be shown until the corpus is built."),
       div(class = "cau-panel", lapply(seq_len(nrow(g)), function(i) {
         row <- g[i, ]
         auth <- gate_authority_text(row$basis, gate_terms(row$gate_id, row$obligation))
@@ -446,6 +477,17 @@ server <- function(input, output, session) {
   observeEvent(input$ps_apl, sf_apl(input$ps_apl), ignoreNULL = FALSE)
 
   output$policy_search <- renderUI({
+    # No scope means no store (or no APLs in it). Say so rather than render
+    # a search box that can only ever answer "no match".
+    if (is.null(SCOPE) || !nrow(SCOPE)) return(tagList(
+      eyebrow("State guidance · grievances"),
+      div(class = "mt-2",
+          readiness_notice(ready_now(), "store",
+            "Policy Search ranks passages from the DHCS All Plan Letters in the corpus. No corpus is built on this installation, so there is nothing to search.") %||%
+          div(class = "cau-strip p-3", style = "font-size:13px;",
+              "The corpus is built but contains no DHCS All Plan Letters about grievances. ",
+              "Fetch the dhcs_apl corpus and re-ingest: ",
+              tags$code("Rscript -e 'source(\"R/fetch.R\"); fetch_all(\"dhcs_apl\")'")))))
     q <- sq()
     t0 <- Sys.time()
     hits <- if (nzchar(q)) apl_search(q, SCOPE, status = sf_status(),
@@ -531,6 +573,10 @@ server <- function(input, output, session) {
           div(class = "mt-1", style = "font-size:13px;",
               "Searching ", tags$code(paste(auth, collapse = ", ")),
               " only \u2014 the case narrative is never sent to the model.")),
+      readiness_notice(ready_now(), "store",
+        "The assistant answers only from corpus passages, and no corpus is built. Questions are still written to the ledger, and determination requests are still refused, but no passage can be retrieved."),
+      readiness_notice(ready_now(), "llm",
+        "Without an API key the assistant can retrieve and show passages, but cannot compose an answer from them."),
       textAreaInput("ask_q", NULL, width = "100%", rows = 2,
                     placeholder = "e.g. How long do we have to acknowledge a grievance?"),
       actionButton("ask_go", "Ask the framework", class = "btn-primary"),

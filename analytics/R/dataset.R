@@ -187,14 +187,62 @@ simulate_history <- function(n = 900, true_effect = -9, seed = 42,
 cohort_path <- function()
   file.path(kb_root(), "analytics", "data", "member_cohort.csv")
 
+#' A stand-in cohort for installations without Synthea output.
+#'
+#' The Synthea cohort is built from FHIR bundles that are not in the
+#' repository, so a fresh clone has none. Rather than fail, the analytics
+#' fall back to this — and say so on screen, because these distributions
+#' are INVENTED, which is exactly what the Synthea cohort was introduced to
+#' avoid. Two properties are kept so the fallback is still a fair test of
+#' the estimator rather than an easy one:
+#'
+#'   * The covariates are correlated, as Synthea's are: members with more
+#'     conditions have more encounters, more social barriers and more
+#'     urgent diagnoses. Matching on independent confounders is the easy
+#'     case.
+#'   * The columns are the cohort file's own, so everything downstream runs
+#'     the same generating process whichever cohort it is given.
+parametric_cohort <- function(n = 165, seed = 2026) {
+  set.seed(seed)
+  age <- round(pmin(pmax(rnorm(n, 46, 21), 1), 95))
+  burden <- rgamma(n, shape = 2, rate = 2) * (0.6 + age / 60)   # latent health
+  conditions <- rpois(n, 6 + 14 * burden)
+  encounters <- rpois(n, 25 + 40 * burden)
+  data.frame(
+    member_id = sprintf("PAR-%04d", seq_len(n)),
+    age = age,
+    gender = sample(c("female", "male"), n, replace = TRUE),
+    conditions = conditions,
+    encounters = encounters,
+    claims = encounters + rpois(n, 5),
+    medications = rpois(n, 3 + 10 * burden),
+    sdoh_flags = rpois(n, 0.4 + 0.9 * burden),
+    urgent_condition = rbinom(n, 1, plogis(-2.4 + 1.1 * burden)),
+    stringsAsFactors = FALSE)
+}
+
+#' The member cohort, and where it came from.
+#'
+#' Returns the Synthea cohort when it has been built, otherwise the
+#' parametric stand-in. The source travels as attr(, "source") —
+#' "synthea" or "parametric" — so every caller can label its output.
+load_member_cohort <- function(path = cohort_path()) {
+  if (file.exists(path)) {
+    co <- utils::read.csv(path, stringsAsFactors = FALSE)
+    attr(co, "source") <- "synthea"
+  } else {
+    co <- parametric_cohort()
+    attr(co, "source") <- "parametric"
+  }
+  co
+}
+
 simulate_from_cohort <- function(n = 900, true_effect = -9, seed = 42,
                                  deploy_after = 0.5, n_operators = 30,
                                  path = cohort_path()) {
-  if (!file.exists(path))
-    stop("no member cohort at ", path,
-         " — run: python3 analytics/scripts/build_member_cohort.py", call. = FALSE)
+  co <- load_member_cohort(path)
+  source_label <- attr(co, "source")
   set.seed(seed)
-  co <- utils::read.csv(path, stringsAsFactors = FALSE)
   idx <- sample(seq_len(nrow(co)), n, replace = TRUE)
   m <- co[idx, , drop = FALSE]
 
@@ -232,6 +280,8 @@ simulate_from_cohort <- function(n = 900, true_effect = -9, seed = 42,
     case_id = sprintf("SIM-%04d", seq_len(n)),
     member_id = m$member_id,
     simulated = TRUE,
+    cohort_source = source_label,       # "synthea" | "parametric"
+    cohort_members = nrow(co),
     assisted = assisted,
     complexity = complexity,
     expedited = expedited,
@@ -253,6 +303,8 @@ describe_frame <- function(df) {
   list(
     cases = nrow(df),
     simulated = all(df$simulated),
+    cohort_source = if ("cohort_source" %in% names(df)) df$cohort_source[1] else NA_character_,
+    cohort_members = if ("cohort_members" %in% names(df)) df$cohort_members[1] else NA_integer_,
     assisted = sum(df$assisted == 1),
     unassisted = sum(df$assisted == 0),
     on_time_rate = if ("on_time" %in% names(df)) mean(df$on_time) else NA_real_,

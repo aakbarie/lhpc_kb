@@ -64,6 +64,13 @@ instrument_spec <- function(id, dir = file.path(inst_root(), "instruments")) {
   yaml::read_yaml(p)
 }
 
+#' The spec's content hash. The spec itself is versioned material: a passport
+#' (or a ledger event) that cannot say which spec produced it cannot be
+#' reproduced. Separate from passport() so the instrument can stamp events
+#' with it without loading the NIST catalog, which the app does not need.
+spec_sha256 <- function(id, dir = file.path(inst_root(), "instruments"))
+  paste0("sha256:", digest(file = file.path(dir, paste0(id, ".yml")), algo = "sha256"))
+
 #' The control set for an instrument, each row labelled with where it came from.
 passport_controls <- function(spec, cat = nist_catalog()) {
   baseline <- spec$passport$baseline %||% "low"
@@ -124,10 +131,7 @@ passport <- function(id, artifact = NULL, cat = nist_catalog()) {
 
   art <- if (!is.null(artifact) && file.exists(artifact))
     paste0("sha256:", digest(file = artifact, algo = "sha256")) else NA_character_
-  # The spec itself is versioned material: a passport that cannot say which
-  # spec produced it cannot be reproduced.
-  spec_hash <- paste0("sha256:", digest(file = file.path(
-    inst_root(), "instruments", paste0(id, ".yml")), algo = "sha256"))
+  spec_hash <- spec_sha256(id)
 
   structure(list(
     instrument = spec$instrument,

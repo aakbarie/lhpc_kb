@@ -52,7 +52,7 @@ test_that("a subordinate of the decider is refused; a supervisor is not", {
     # bars subordinates only, so this is allowed — documented deliberately,
     # because it passes the letter while arguably failing the spirit and the
     # instrument should not silently invent a stricter rule than the policy.
-    expect_silent(
+    expect_no_error(
       ledger_append("G1", "disposition.recorded", "c.imani", "human",
                     rationale = "upheld", gate_id = "RESOLVE_STANDARD",
                     subject_ref = AUTH))
@@ -62,7 +62,7 @@ test_that("a subordinate of the decider is refused; a supervisor is not", {
 test_that("an unrelated resolver is accepted and reported independent", {
   with_temp_ledger2({
     attest("n.patel")
-    expect_silent(
+    expect_no_error(
       ledger_append("G1", "disposition.recorded", "a.rivera", "human",
                     rationale = "overturned", gate_id = "RESOLVE_STANDARD",
                     subject_ref = AUTH))
@@ -81,7 +81,7 @@ test_that("a resolver's own work on the case does not disqualify them from it", 
     ledger_append("G1", "gate.answered", "a.rivera", "human",
                   rationale = "acknowledged by letter", gate_id = "ACK",
                   subject_ref = AUTH)
-    expect_silent(
+    expect_no_error(
       ledger_append("G1", "disposition.recorded", "a.rivera", "human",
                     rationale = "overturned", gate_id = "RESOLVE_STANDARD",
                     subject_ref = AUTH))

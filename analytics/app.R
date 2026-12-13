@@ -17,7 +17,8 @@ local({
   d <- normalizePath(getwd(), winslash = "/")
   while (!file.exists(file.path(d, "plans", "registry.yml")) && dirname(d) != d)
     d <- dirname(d)
-  for (f in c("fetch_common.R", "config.R", "causalytics_theme.R", "contract.R"))
+  for (f in c("fetch_common.R", "config.R", "causalytics_theme.R", "contract.R",
+              "readiness.R"))
     source(file.path(d, "R", f))
   for (f in c("passport.R", "ledger.R", "intake.R"))
     source(file.path(d, "instrument", "R", f))
@@ -25,6 +26,11 @@ local({
     source(file.path(d, "analytics", "R", f))
 })
 
+
+# What this installation has; printed now, shown as a banner and a Status
+# page. See R/readiness.R.
+READY <- kb_readiness()
+readiness_report(READY, "analytics")
 
 fmt_ci <- function(e, lo, hi) sprintf("%+.1f h  [%.1f, %.1f]", e, lo, hi)
 
@@ -50,6 +56,7 @@ ui <- page_navbar(
     div(class = "mt-3", uiOutput("provenance"))),
 
   nav_panel("Result",
+    uiOutput("readiness_banner"),
     page_head("What the effect is, and what it is worth",
               paste("The naive comparison is shown beside the adjusted ones because on",
                     "this problem they disagree: assistance is sought on harder cases,",
@@ -75,10 +82,21 @@ ui <- page_navbar(
               paste("Generated on request. The interpreter states the effect — unlike the",
                     "instrument's assistant, which may not — because a design was chosen",
                     "and an estimator run. It may not invent a figure or omit an interval.")),
-    uiOutput("interpretation"))
+    uiOutput("interpretation")),
+
+  nav_panel("Status",
+    page_head("What this installation has",
+              paste("Each component the analytics can use, whether it is built, and the",
+                    "command that builds it. Nothing here is required to start the app.")),
+    uiOutput("status_page"))
 )
 
 server <- function(input, output, session) {
+  ready_now <- reactiveVal(READY)
+  observeEvent(input$readiness_recheck, ready_now(kb_readiness()))
+  output$readiness_banner <- renderUI(readiness_banner(ready_now(), "analytics"))
+  output$status_page <- renderUI(readiness_panel(ready_now(), "analytics"))
+
   res <- reactiveVal(NULL)
   # The reading is cached against the estimate it describes, so switching
   # pages does not re-bill a model call for an answer already given.
@@ -89,6 +107,13 @@ server <- function(input, output, session) {
       simulate_from_cohort(n = input$n %||% 900, true_effect = input$effect %||% -9)
     truth <- if (identical(input$source, "ledger")) NA_real_ else (input$effect %||% -9)
     reading(NULL); reading_key("")     # a new estimate invalidates the old reading
+    # An empty ledger is a state of the installation, not an analysis error.
+    if (identical(input$source, "ledger") && (is.null(df) || !nrow(df))) {
+      res(list(error = paste("The decision ledger has no cases yet, so there is nothing to",
+                             "analyse. Work cases in the instrument, or seed a demonstration",
+                             "history with: Rscript instrument/scripts/seed_history.R")))
+      return()
+    }
     res(tryCatch(run_analysis(df, true_effect = truth),
                  error = function(e) list(error = conditionMessage(e))))
     # ignoreNULL = FALSE is required, not stylistic: the Estimate button is
@@ -109,11 +134,20 @@ server <- function(input, output, session) {
       div(class = "cau-strip p-2 mt-3", style = "font-size:13px;",
           strong("SIMULATED DATA. "),
           "The instrument is pre-operational, so grievances are generated against a known ",
-          "true effect of ", strong(sprintf("%+.1f hours", r$true_effect)),
-          ". Member covariates come from ", strong("165 Synthea patients"),
-          " (MITRE, no PHI) — condition burden, urgent diagnoses and social ",
-          "barriers are real distributions, not invented ones. These are not ",
-          "operational findings.")
+          "true effect of ", strong(sprintf("%+.1f hours", r$true_effect)), ". ",
+          # Which cohort supplied the members is stated, never assumed: the
+          # parametric fallback's distributions are invented, and a reader
+          # must not take them for Synthea's.
+          if (identical(r$frame$cohort_source, "parametric")) tagList(
+            "Member covariates come from a ", strong("built-in parametric cohort"),
+            " (", r$frame$cohort_members, " invented members) because the Synthea ",
+            "cohort is not built on this installation. ")
+          else if (identical(r$frame$cohort_source, "synthea")) tagList(
+            "Member covariates come from ", strong(paste(r$frame$cohort_members, "Synthea patients")),
+            " (MITRE, no PHI) — condition burden, urgent diagnoses and social ",
+            "barriers are real distributions, not invented ones. ")
+          else NULL,
+          "These are not operational findings.")
     else div(class = "cau-panel p-2 mt-3", style = "font-size:13px;",
           strong("LEDGER DATA. "), r$frame$cases, " cases from the decision ledger.")
   })
@@ -357,6 +391,9 @@ server <- function(input, output, session) {
   output$interpretation <- renderUI({
     r <- res(); if (is.null(r) || !is.null(r$error) || isTRUE(r$blocked)) return(NULL)
     i <- reading()
+    if (is.null(i) && !ready(ready_now(), "llm")) return(
+      readiness_notice(ready_now(), "llm",
+        "The Reading page sends the estimates (never case data) to a language model for a plain-language summary. No API key is configured, so it is unavailable. Every estimate on the other pages is computed locally and is unaffected."))
     if (is.null(i)) return(div(class = "cau-panel p-3",
       div(style = paste0("color:", CAU$ink_soft, ";font-size:13.5px;margin-bottom:.7rem;"),
           "A live model call takes several seconds, so it runs when you ask for it ",
