@@ -68,8 +68,14 @@ adopt_at <- setNames(
   analysts)
 
 # --- who the members are -----------------------------------------------------
-cohort <- utils::read.csv(file.path(root, "analytics", "data", "member_cohort.csv"),
-                          stringsAsFactors = FALSE)
+# The Synthea cohort when it is built; otherwise the analytics' labelled
+# parametric stand-in (see load_member_cohort() in analytics/R/dataset.R),
+# so a fresh clone can seed a history without the FHIR bundles.
+source(file.path(root, "analytics", "R", "dataset.R"))
+cohort <- load_member_cohort()
+if (identical(attr(cohort, "source"), "parametric"))
+  message("seed: no Synthea cohort at analytics/data/member_cohort.csv; ",
+          "using the built-in parametric cohort (invented distributions)")
 pick <- cohort[sample(nrow(cohort), N, replace = TRUE), ]
 raw <- scale(log1p(pick$conditions) + 0.6 * log1p(pick$encounters))[, 1]
 complexity <- round(pmin(pmax(5 + 1.8 * raw, 1), 10))

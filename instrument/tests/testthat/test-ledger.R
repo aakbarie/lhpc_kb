@@ -38,7 +38,7 @@ test_that("consequential acts require a human actor and a rationale", {
       ledger_append("C1", "gate.answered", "op", "human", rationale = "   "),
       "must record why")
     # Non-consequential machine events are fine — assistance is permitted.
-    expect_silent(ledger_append("C1", "evidence.retrieved", "system", "machine"))
+    expect_no_error(ledger_append("C1", "evidence.retrieved", "system", "machine"))
     expect_equal(ledger_verify()$events, 1)
   })
 })

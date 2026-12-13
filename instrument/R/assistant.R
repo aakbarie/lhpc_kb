@@ -199,8 +199,25 @@ ask_framework <- function(question, case_id, authorities = "APL 21-011",
     ledger_append(case_id, "assistance.returned", "assistant", "machine",
                   framework_version = spec_version,
                   payload = list(question = q, passages = 0L, answer = ""))
+    # "No match" and "no corpus" are different facts; an operator told the
+    # first when the second is true concludes the framework is silent.
     return(list(refused = FALSE, answer = NULL, passages = NULL, citations = NULL,
-                note = "No passage in the case's authority matched that question."))
+                note = if (!file.exists(cfg$store_path))
+                  "No policy corpus is built on this installation, so no passage could be retrieved."
+                else "No passage in the case's authority matched that question."))
+  }
+
+  # No key: show what would have been sent, and say no answer was composed,
+  # rather than surface a provider error as if it were the assistant's reply.
+  if (!nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+    ledger_append(case_id, "assistance.returned", "assistant", "machine",
+                  framework_version = spec_version,
+                  payload = list(question = q, passages = nrow(passages), answer = "",
+                                 note = "no model configured"))
+    return(list(refused = FALSE, answer = NULL, passages = passages, citations = NULL,
+                note = paste("No language model is configured (OPENAI_API_KEY is not set),",
+                             "so no answer was composed. The passages the model would",
+                             "have been given are listed below.")))
   }
 
   context <- paste(sprintf("[%s, page %d] %s", passages$policy_number,
