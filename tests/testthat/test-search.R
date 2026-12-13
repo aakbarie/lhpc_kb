@@ -173,6 +173,44 @@ test_that("DHCS title clutter is removed, nested parentheses included", {
                "Grievance and Appeals Requirements")
 })
 
+test_that("names the letters never use are found, and only names", {
+  idx <- list(words = c("medi-cal", "texas", "plus", "star", "service", "viagra", "kaiser", "calaim"))
+  expect_equal(unknown_names("TRICARE referral rules for military families", idx), "TRICARE")
+  expect_equal(unknown_names("referral rules under TRICARE and OSHA", idx), c("TRICARE", "OSHA"))
+  expect_equal(unknown_names("Texas STAR+PLUS service coordination", idx), "STAR+PLUS")  # joined: missing as a whole
+  expect_length(unknown_names("Nobody picked it up. We're not sure where it is", idx), 0)  # starts a sentence
+  expect_equal(unknown_names("Is it covered in Oregon?", idx), "Oregon")                    # mid-sentence
+  expect_length(unknown_names("limits on Viagra-type drugs for Kaiser members", idx), 0)   # the name part is there
+  expect_equal(unknown_names("limits on Cialis-type drugs", idx), "Cialis")
+  expect_length(unknown_names("what does calaim say about texas", idx), 0)                  # lower case: not a name
+  expect_length(unknown_names("anything at all", list(words = character())), 0)           # no word list: no claim
+})
+
+test_that("a flattened table is not quoted as a sentence", {
+  expect_true(tableish(paste("Timely Access Standards 15 Provider Type Appointment Type Timely Access Standard 16",
+    "PCP/Specialist Urgent Care appointment, no 48 hours Prior Authorization PCP/Specialist Urgent Care appointment,",
+    "96 hours requiring Prior Authorization Non-Physician Mental Health Care or SUD Provider 17 Dental 18")))
+  expect_false(tableish(paste("For urgent requests, the MCP must make its decision and notify the Member and the",
+    "provider as expeditiously as the Member's health condition requires, and no later than 72 hours after",
+    "receipt of the request for services, with a possible extension of up to 14 calendar days.")))
+  expect_false(tableish("Short heading text"))
+  expect_false(tableish("12 34 56"))
+})
+
+test_that("a second lane is searched only when it matches the index and the model", {
+  dir <- withr::local_tempdir()
+  cfg <- list(store_path = file.path(dir, "index.duckdb"), embed_model_2 = "gemma-x")
+  writeLines("index", cfg$store_path)
+  expect_false(lane_fresh(cfg, "gemma")$ok)                                  # not built
+  meta <- list(model = "gemma-x", prefix = "", passages = 10, dims = 4,
+               store_mtime = as.numeric(file.mtime(cfg$store_path)), built = "now")
+  expect_true(lane_fresh(cfg, "gemma", meta)$ok)
+  expect_match(lane_fresh(cfg, "gemma", utils::modifyList(meta, list(model = "other")))$detail, "built with other")
+  expect_match(lane_fresh(cfg, "gemma", utils::modifyList(meta, list(store_mtime = meta$store_mtime - 3600)))$detail,
+               "older than the index")
+  expect_false(lane_fresh(utils::modifyList(cfg, list(embed_model_2 = "none")), "gemma", meta)$ok)
+})
+
 # --- on the built index ---------------------------------------------------------
 
 idx_or_skip <- function() {
@@ -239,3 +277,23 @@ test_that("a quote is cited at the page it is on", {
   e <- search_letters("Is APL 22-008 still in effect?", idx)$excerpt
   expect_equal(e$page, 15L)
 })
+
+test_that("a question about another state's program says the letters never mention it", {
+  idx <- idx_or_skip()
+  r <- search_letters("TRICARE referral rules for military families", idx)
+  expect_equal(r$absent, "TRICARE")
+  expect_match(paste(r$statement, collapse = " "), "The letters never mention TRICARE")
+  expect_null(r$excerpt)                       # no quote that looks like an answer
+  expect_gt(nrow(r$letters), 0)                # the closest letters are still shown
+  r2 <- search_letters("Who qualifies for Enhanced Care Management?", idx)
+  expect_length(r2$absent, 0)
+})
+
+test_that("an as-of question's quote is not discounted for a letter in force on that date", {
+  idx <- idx_or_skip()
+  r <- search_letters("In 2019, which letter covered continuity of care for members transitioning into managed care?", idx)
+  skip_if(is.null(r$excerpt), "no quote")
+  # The quote is taken from a letter in force in 2019, whatever its status today.
+  expect_true(in_force(idx, r$excerpt$id, r$as_of))
+})
+

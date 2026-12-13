@@ -85,6 +85,9 @@ kb_config <- function() {
     embed_provider  = env_chr("KB_EMBED_PROVIDER", "ollama"),
     embed_model     = env_chr("KB_EMBED_MODEL", ""),      # "" -> provider default
     embed_batch     = env_num("KB_EMBED_BATCH", 64),
+    # A second embedding model, searched alongside the first (R/lanes.R).
+    # "none" switches it off. Ollama only.
+    embed_model_2   = env_chr("KB_EMBED_MODEL_2", "embeddinggemma-2:270m-nvfp4-text"),
     openai_base_url = env_chr("OPENAI_BASE_URL", "https://api.openai.com/v1"),
     ollama_base_url = env_chr("KB_OLLAMA_URL", "http://localhost:11434"),
     azure_endpoint     = env_chr("AZURE_OPENAI_ENDPOINT", ""),

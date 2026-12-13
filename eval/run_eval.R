@@ -69,10 +69,13 @@ run_config <- function(name, opts) {
   rows <- lapply(seq_len(nrow(qs)), function(i) {
     res <- search_letters(qs$input[i], idx, opts = opts)
     s <- if (answerable[i]) score_one(res, qs$targets[[i]]) else c(hit1 = NA, r3 = NA, r8 = NA, mrr = NA)
-    declined <- if (!answerable[i]) {
-      any(grepl("^There is no ", res$statement %||% "")) || isTRUE(res$low_match)
-    } else NA
-    data.frame(config = name, id = qs$id[i], type = qs$type[i], t(s), declined = declined,
+    # A warning: no letter speaks to it directly, or it names something the
+    # letters never mention. On an unanswerable question that is the right
+    # answer; on an answerable one, a false alarm.
+    warned <- any(grepl("^There is no ", res$statement %||% "")) || isTRUE(res$low_match) || length(res$absent) > 0
+    declined <- if (!answerable[i]) warned else NA
+    false_alarm <- if (answerable[i]) warned else NA
+    data.frame(config = name, id = qs$id[i], type = qs$type[i], t(s), declined = declined, false_alarm = false_alarm,
                first = res$letters$id[1] %||% NA, top3 = paste(utils::head(res$letters$id, 3), collapse = ";"),
                ms = res$trace$total_ms %||% NA,
                best_d = res$trace$best_distance %||% NA)
@@ -82,36 +85,31 @@ run_config <- function(name, opts) {
 
 base <- search_opts()
 off <- list(w_title = 0, use_bm25 = FALSE, normalize = FALSE, superseded_weight = 1, recency = 0,
-            graph_spread = 0, use_as_of = FALSE, pins = FALSE, programs = FALSE, excerpt = FALSE)
+            graph_spread = 0, use_as_of = FALSE, pins = FALSE, programs = FALSE, excerpt = FALSE,
+            vector_lanes = "main")
 step <- function(...) do.call(search_opts, utils::modifyList(off, list(...)))
+both <- c("main", "gemma")
 configs <- list(
-  "vector only"              = step(),
-  "+ title BM25"             = step(w_title = 1),
-  "+ passage BM25"           = step(w_title = 1, use_bm25 = TRUE),
-  "+ normalise"              = step(w_title = 1, use_bm25 = TRUE, normalize = TRUE),
-  "+ named letters pinned"   = step(w_title = 1, use_bm25 = TRUE, normalize = TRUE, pins = TRUE),
-  "+ currency and as-of"     = step(w_title = 1, use_bm25 = TRUE, normalize = TRUE, pins = TRUE,
-                                    superseded_weight = 0.6, recency = 0.1, use_as_of = TRUE),
-  "+ program map"            = step(w_title = 1, use_bm25 = TRUE, normalize = TRUE, pins = TRUE,
-                                    superseded_weight = 0.6, recency = 0.1, use_as_of = TRUE, programs = TRUE),
-  "+ graph (shipped)"        = search_opts(excerpt = FALSE),
-  "  graph raw PPR"          = search_opts(graph_mode = "ppr", excerpt = FALSE),
+  "vector only (nomic)"      = step(),
+  "+ EmbeddingGemma"         = step(vector_lanes = both),
+  "+ passage BM25"           = step(vector_lanes = both, use_bm25 = TRUE),
+  "+ normalise"              = step(vector_lanes = both, use_bm25 = TRUE, normalize = TRUE),
+  "+ named letters pinned"   = step(vector_lanes = both, use_bm25 = TRUE, normalize = TRUE, pins = TRUE),
+  "+ currency and as-of"     = step(vector_lanes = both, use_bm25 = TRUE, normalize = TRUE, pins = TRUE,
+                                    superseded_weight = 0.6, recency = 0.3, use_as_of = TRUE),
+  "+ program map (shipped)"  = search_opts(excerpt = FALSE),
+  "  before (titles, k 60, nomic only)" = search_opts(w_title = 1, k_rrf = 60, vector_lanes = "main", excerpt = FALSE),
+  "  with title BM25"        = search_opts(w_title = 1, excerpt = FALSE),
+  "  fusion k 60"            = search_opts(k_rrf = 60, excerpt = FALSE),
+  "  nomic only"             = search_opts(vector_lanes = "main", excerpt = FALSE),
+  "  without passage BM25"   = search_opts(use_bm25 = FALSE, excerpt = FALSE),
   "  graph spread 0.25"      = search_opts(graph_spread = 0.25, excerpt = FALSE),
-  "  graph spread 1.0"       = search_opts(graph_spread = 1, excerpt = FALSE),
-  "  + citation prior 0.2"   = search_opts(graph_prior = 0.2, excerpt = FALSE),
-  "  without passage BM25"   = search_opts(use_bm25 = FALSE, excerpt = FALSE))
-# Other embedding models, alone and fused with the index's own (needs
-# scripts/embed_experiment.R to have written their side tables).
-for (lane in setdiff(names(VECTOR_LANES), "main")) {
-  if (!file.exists(file.path(dirname(idx$cfg$store_path), "experiments", paste0(lane, ".duckdb")))) next
-  configs[[paste0("  vector: ", lane)]] <- search_opts(vector_lanes = lane, excerpt = FALSE)
-  configs[[paste0("  vector: main + ", lane)]] <- search_opts(vector_lanes = c("main", lane), excerpt = FALSE)
-  configs[[paste0("  vector only: ", lane)]] <- do.call(search_opts, utils::modifyList(off, list(vector_lanes = lane)))
-}
-if (length(grep("^  vector: ", names(configs))) >= 4)
-  configs[["  vector: all three"]] <- search_opts(vector_lanes = names(VECTOR_LANES), excerpt = FALSE)
-if ("--quick" %in% argv) configs <- configs["+ graph (shipped)"]
-if (set == "hard") configs <- configs[!grepl("graph raw PPR|graph spread|citation prior", names(configs))]
+  "  + citation prior 0.2"   = search_opts(graph_prior = 0.2, excerpt = FALSE))
+# An experiment embedding (scripts/embed_experiment.R), fused with the rest.
+if (file.exists(file.path(dirname(idx$cfg$store_path), "experiments", "nomic-prefixed.duckdb")))
+  configs[["  + nomic with prefixes"]] <- search_opts(vector_lanes = c(both, "nomic-prefixed"), excerpt = FALSE)
+if ("--quick" %in% argv) configs <- configs["+ program map (shipped)"]
+if (set == "hard") configs <- configs[!grepl("graph spread|citation prior", names(configs))]
 
 all <- do.call(rbind, lapply(names(configs), function(n) { message(n); run_config(n, configs[[n]]) }))
 
@@ -120,12 +118,13 @@ summ <- do.call(rbind, lapply(split(all, factor(all$config, levels = names(confi
   data.frame(config = d$config[1], n = nrow(a), `hit@1` = round(mean(a$hit1), 2),
              `recall@3` = round(mean(a$r3), 2), `recall@8` = round(mean(a$r8), 2),
              MRR = round(mean(a$mrr), 2), declined = sprintf("%d/%d", sum(d$declined, na.rm = TRUE), sum(!is.na(d$declined))),
+             `false alarms` = sprintf("%d/%d", sum(d$false_alarm, na.rm = TRUE), sum(!is.na(d$false_alarm))),
              check.names = FALSE)
 }))
 cat("\nRetrieval, all answerable questions\n")
 print(summ, row.names = FALSE)
 
-shipped <- all[all$config == "+ graph (shipped)", ]
+shipped <- all[all$config == "+ program map (shipped)", ]
 by_type <- do.call(rbind, lapply(split(shipped[!is.na(shipped$hit1), ], shipped$type[!is.na(shipped$hit1)]), function(d)
   data.frame(type = d$type[1], n = nrow(d), `hit@1` = round(mean(d$hit1), 2), `recall@8` = round(mean(d$r8), 2), check.names = FALSE)))
 cat("\nShipped configuration, by question type\n")

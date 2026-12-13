@@ -58,7 +58,27 @@ Besides the letter scores, the harder set reports whether the answer page is
 among the page links shown, and whether the quote at the top comes from the
 answer's letter, from its page, and contains the answer.
 
-## Results, December 13, 2026
+## After the fix
+
+The results below are the search this set was built to test. The fix they
+led to ([eval/rerank](../rerank/README.md)) changed the fusion (k = 10,
+titles no longer voting, a second embedding model), where the quote is
+drawn from, and added a notice for questions that name something the
+letters never mention:
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Right letter first (strict / lenient) | 0.41 / 0.45 | 0.63 / 0.68 |
+| Right letter in the first three (strict / lenient) | 0.60 / 0.66 | 0.79 / 0.82 |
+| Right letter in the first eight | 0.80 | 0.87 |
+| MRR (strict / lenient) | 0.53 / 0.57 | 0.72 / 0.76 |
+| Answer's page linked | 0.49 | 0.61 |
+| Quote from the right letter / page / holds the answer | 0.41 / 0.21 / 0.17 | 0.63 / 0.31 / 0.21 |
+| Unanswerable questions declined | 0 of 8 | 4 of 8 |
+| Answerable questions wrongly declined | 0 of 102 | 0 of 102 |
+| Original set, right letter first | 0.95 | 0.95 |
+
+## Results, December 13, 2026 (before the fix)
 
 102 answerable questions (two passages were marked unusable), 8 unanswerable.
 On average 10% of a question's words are in its letter's title, against 55%

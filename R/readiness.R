@@ -23,7 +23,7 @@ local({
   d <- normalizePath(getwd(), winslash = "/")
   while (!file.exists(file.path(d, "plans", "registry.yml")) && dirname(d) != d)
     d <- dirname(d)
-  for (f in c("fetch_common.R", "config.R")) source(file.path(d, "R", f))
+  for (f in c("fetch_common.R", "config.R", "lanes.R")) source(file.path(d, "R", f))
 })
 
 kb_data_dir <- function() dirname(kb_paths()$catalog)
@@ -99,6 +99,16 @@ kb_readiness <- function(cfg = kb_config()) {
     if (em$ok) "ok" else "missing", em$detail,
     "Search matches on words only, so questions worded differently from the letters find less.",
     sprintf("Install and start Ollama (https://ollama.com), then: ollama pull nomic-embed-text. It is expected at %s; set KB_OLLAMA_URL if it runs elsewhere.", cfg$ollama_base_url))
+
+  # --- the second embedding model (optional) --------------------------------
+  model2 <- lane_model(cfg, "gemma")
+  if (nzchar(model2)) {
+    lf <- lane_fresh(cfg, "gemma")
+    rows$lane <- readiness_row("lane", "Second embedding model (optional)",
+      if (lf$ok) "ok" else "optional", lf$detail,
+      "Search uses one embedding model instead of two, and finds the right letter first less often (0.54 against 0.63 on the harder question set).",
+      sprintf("ollama pull %s  then  Rscript -e 'source(\"R/lanes.R\"); build_lane(\"gemma\")'  (about 15 minutes on a laptop; ingest_all() keeps it current after that)", model2))
+  }
 
   # --- the graph ------------------------------------------------------------
   gp <- file.path(data_dir, "lhpc_graph.duckdb")

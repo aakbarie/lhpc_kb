@@ -29,7 +29,7 @@ local({
   d <- normalizePath(getwd(), winslash = "/")
   while (!file.exists(file.path(d, "plans", "registry.yml")) && dirname(d) != d)
     d <- dirname(d)
-  for (f in c("fetch_common.R", "registry.R", "config.R"))
+  for (f in c("fetch_common.R", "registry.R", "config.R", "lanes.R"))
     source(file.path(d, "R", f))
 })
 
@@ -278,6 +278,9 @@ ingest_all <- function(cfg = kb_config(), rebuild = FALSE, limit = NULL,
     message(sprintf("\nWARNING: %d document(s) had no extractable text (scanned; no OCR pass here): %s",
                     length(skipped), paste(head(skipped, 5), collapse = ", ")))
   message("done: ", total, " chunks indexed into ", cfg$store_path)
+  # The second embedding model's lane: only new or changed passages are
+  # embedded, so this costs little after the first build.
+  if (identical(cfg$embed_provider, "ollama")) build_lanes(cfg)
   if (!is.null(halted))
     warning("ingest stopped early (", halted, ") — re-run ingest_all() to continue",
             call. = FALSE)

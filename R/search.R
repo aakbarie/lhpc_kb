@@ -42,7 +42,7 @@ local({
   d <- normalizePath(getwd(), winslash = "/")
   while (!file.exists(file.path(d, "plans", "registry.yml")) && dirname(d) != d)
     d <- dirname(d)
-  for (f in c("fetch_common.R", "config.R")) source(file.path(d, "R", f))
+  for (f in c("fetch_common.R", "config.R", "lanes.R")) source(file.path(d, "R", f))
 })
 
 SEARCH_SOURCE <- "dhcs_apl"
@@ -50,9 +50,10 @@ SEARCH_SOURCE <- "dhcs_apl"
 #' Ranking settings. Each one is measured by eval/run_eval.R; the README
 #' records what each is worth.
 SEARCH_OPTS <- list(
-  k_rrf = 60,               # reciprocal rank fusion constant
-  w_vector = 2,             # the meaning lane counts double
-  w_title = 1,
+  k_rrf = 10,               # reciprocal rank fusion constant: small, so a lane's first places count
+                            # (at 60, three weak keyword agreements outvoted the vector lanes' first place)
+  w_vector = 2,             # the meaning lanes count double
+  w_title = 0,              # titles: not counted (cost 19 first places, won 4); still used to judge weak matches
   w_bm25 = 1,
   use_bm25 = TRUE,          # passage BM25 (~6 ms); off with KB_USE_BM25=0
   normalize = TRUE,         # shorthand, spelling, acronyms
@@ -66,21 +67,26 @@ SEARCH_OPTS <- list(
   low_match = 0.42,         # best passage further than this: say nothing matched well
   use_as_of = TRUE,         # a question about a past date filters to letters issued by then
   pins = TRUE,              # named letters first; a superseded letter is followed by its successor
-  vector_lanes = "main",    # which embedding lanes to fuse (see VECTOR_LANES)
+  vector_lanes = c("main", "gemma"), # embedding lanes to fuse (see VECTOR_LANES); a lane not built is skipped
   programs = TRUE,          # the program map: replacements, renamings, initiative components
   w_program = 1,
-  excerpt = TRUE
+  excerpt = TRUE,
+  excerpt_letters = 1,      # the quote comes from the first letter listed (measured: the right letter 0.63, against 0.53 from the top three)
+  excerpt_passages = 3,     # its best three passages, so the right page of the right letter is among them
+  excerpt_decay = 1         # with more letters: each place down the list scales a letter's sentences by this
 )
 
 #' Vector lanes. "main" is the index's own embeddings (nomic-embed-text, as
-#' ingested). Others are side tables written by scripts/embed_experiment.R,
-#' each with the query prefix its model's card asks for. Any of them can be
-#' used alone or fused with the rest, which is how a second model is scored
-#' before anyone rebuilds the index around it.
+#' ingested). "gemma" is a second model's, built beside the index by
+#' R/lanes.R (model: KB_EMBED_MODEL_2). Others are experiments written by
+#' scripts/embed_experiment.R. Each has the query prefix its model's card
+#' asks for; any can be used alone or fused with the rest.
 VECTOR_LANES <- list(
   main = list(model = NULL, query_prefix = ""),
-  "nomic-prefixed" = list(model = "nomic-embed-text", query_prefix = "search_query: "),
-  gemma = list(model = "embeddinggemma-2:270m-nvfp4-text", query_prefix = "task: search result | query: "))
+  gemma = list(model = function(cfg) lane_model(cfg, "gemma"), query_prefix = LANE_SPECS$gemma$query_prefix),
+  "nomic-prefixed" = list(model = "nomic-embed-text", query_prefix = "search_query: "))
+
+lane_model_for <- function(spec, cfg) if (is.function(spec$model)) spec$model(cfg) else spec$model
 
 search_opts <- function(...) {
   o <- utils::modifyList(SEARCH_OPTS, list(...))
@@ -231,6 +237,7 @@ build_index <- function(cfg) {
 
   idx$programs <- load_programs(letters)
   idx$vocab <- if (!is.null(idx$con)) corpus_vocab(idx$con, cfg) else integer()
+  idx$words <- if (!is.null(idx$con)) corpus_words(idx$con, cfg) else character()
   idx$embed_ok <- NA
   idx
 }
@@ -359,9 +366,54 @@ corpus_vocab <- function(con, cfg) {
   out
 }
 
+#' Every word the letters use, however rarely, so the search can say a word
+#' appears nowhere in them only when that is true. Cached beside the index.
+corpus_words <- function(con, cfg) {
+  cache <- file.path(dirname(cfg$store_path), "search_words.rds")
+  if (file.exists(cache) && file.mtime(cache) >= file.mtime(cfg$store_path))
+    return(readRDS(cache))
+  txt <- tryCatch(dbGetQuery(con, sprintf("SELECT text FROM chunks WHERE plan_id = '%s'", SEARCH_SOURCE))$text,
+                  error = function(e) character())
+  out <- sort(unique(unlist(regmatches(tolower(txt), gregexpr("[a-z0-9][a-z0-9'+-]*", tolower(txt))))))
+  try(saveRDS(out, cache), silent = TRUE)
+  out
+}
+
 # ---------------------------------------------------------------------------
 # 1. Understanding the question
 # ---------------------------------------------------------------------------
+
+#' Names in the question that appear nowhere in the letters: "Texas",
+#' "TRICARE", "OSHA". A word counts as a name when it is typed with a
+#' capital, or, at the start of a sentence, in capitals throughout. A
+#' question about another state's program or another agency's rule is the
+#' commonest question the letters cannot answer, and these words say so
+#' more reliably than any score: on the harder question set this flags 4 of
+#' the 8 unanswerable questions and none of the 102 answerable ones.
+unknown_names <- function(q, idx) {
+  if (!length(idx$words)) return(character())
+  m <- gregexpr("[A-Za-z][A-Za-z0-9'+-]*", q)[[1]]
+  if (m[1] < 0) return(character())
+  toks <- regmatches(q, list(m))[[1]]
+  starts <- vapply(as.integer(m), function(at) {
+    before <- trimws(substr(q, 1, at - 1))
+    !nzchar(before) || grepl("[.?!:;]$", before)
+  }, TRUE)
+  toks <- gsub("'s$|[-+']+$", "", toks)
+  name <- grepl("^[A-Z]", toks) & nchar(toks) >= 3 & (!starts | !grepl("[a-z]", toks))
+  out <- character()
+  for (w in unique(toks[name])) {
+    lw <- tolower(w)
+    if (lw %in% STOPWORDS || lw %in% names(ACRONYMS) || lw %in% idx$words || sub("s$", "", lw) %in% idx$words) next
+    if (grepl("-", w)) {
+      # "Viagra-type": name the part that is missing.
+      parts <- strsplit(w, "-")[[1]]
+      parts <- parts[grepl("^[A-Z]", parts) & nchar(parts) >= 3 & !tolower(parts) %in% idx$words]
+      out <- c(out, parts)
+    } else out <- c(out, w)
+  }
+  unique(out)
+}
 
 STOPWORDS <- c("a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does", "for", "from",
   "has", "have", "how", "i", "if", "in", "into", "is", "it", "its", "may", "must", "my", "of", "on",
@@ -612,10 +664,24 @@ vector_lane <- function(idx, qv, max_issued = NULL) {
        FROM chunks WHERE %s", lit, where))
 }
 
-#' The same scan over an experiment's side table, attached read-only.
-experiment_lane <- function(idx, tag, qv, max_issued = NULL) {
-  path <- file.path(dirname(idx$cfg$store_path), "experiments", paste0(tag, ".duckdb"))
+#' The same scan over a second lane's table, attached read-only. NULL when
+#' the lane is not built, or does not match this index and model.
+side_lane <- function(idx, tag, qv, max_issued = NULL) {
+  path <- lane_path(idx$cfg, tag)
+  if (!file.exists(path)) path <- file.path(dirname(idx$cfg$store_path), "experiments", paste0(tag, ".duckdb"))
   if (!file.exists(path)) return(NULL)
+  if (tag %in% names(LANE_SPECS)) {
+    key <- paste(path, file.mtime(path), file.mtime(idx$cfg$store_path))
+    if (!identical(.search_cache$lane_key[[tag]], key)) {
+      .search_cache$lane_ok[[tag]] <- isTRUE(lane_fresh(idx$cfg, tag)$ok)
+      .search_cache$lane_key[[tag]] <- key
+      # A rebuilt lane is a new file: let go of the old one.
+      a <- paste0("x_", gsub("[^a-z0-9]", "_", tolower(tag)))
+      if (a %in% dbGetQuery(idx$con, "SELECT database_name FROM duckdb_databases()")$database_name)
+        try(dbExecute(idx$con, sprintf("DETACH %s", a)), silent = TRUE)
+    }
+    if (!isTRUE(.search_cache$lane_ok[[tag]])) return(NULL)
+  }
   alias <- paste0("x_", gsub("[^a-z0-9]", "_", tolower(tag)))
   have <- dbGetQuery(idx$con, "SELECT database_name FROM duckdb_databases()")$database_name
   if (!alias %in% have) dbExecute(idx$con, sprintf("ATTACH '%s' AS %s (READ_ONLY)", path, alias))
@@ -833,6 +899,21 @@ garbled <- function(s) {
   }, logical(1), USE.NAMES = FALSE)
 }
 
+#' A table or form flattened into one run of text ("Provider Type
+#' Appointment Type Timely Access Standard 16 PCP/Specialist Urgent Care
+#' appointment, no 48 hours ..."): long, and almost without the small words
+#' a sentence needs. Among the harder set's quote candidates it catches
+#' calendars, drug lists and notice templates.
+tableish <- function(s, min_words = 30, share = 0.08) {
+  fw <- c("the", "a", "an", "of", "to", "and", "in", "for", "is", "are", "be", "must", "that", "with", "by",
+          "or", "as", "on", "shall", "will", "may", "this", "which", "their", "its", "it", "from", "at", "not")
+  vapply(s, function(x) {
+    w <- tolower(strsplit(gsub("[^A-Za-z ]", " ", x), "\\s+")[[1]])
+    w <- w[nzchar(w)]
+    length(w) > 0 && length(strsplit(x, "\\s+")[[1]]) >= min_words && mean(w %in% fw) < share
+  }, TRUE, USE.NAMES = FALSE)
+}
+
 #' The sentences on the top page that answer the question best: closest in
 #' meaning (one batched embedding call), with shared words as a tie-breaker.
 best_excerpt <- function(idx, question, text, qv = NULL, n = 2, weight = rep(1, length(text)),
@@ -864,6 +945,15 @@ best_excerpt <- function(idx, question, text, qv = NULL, n = 2, weight = rep(1, 
   }
   score <- (sem + 0.3 * lex) * weight[src]
   score[words < 8] <- -Inf
+  # A table flattened into text quotes badly, but may be the only place a
+  # number is stated (the timely access standards are a table): it competes
+  # at a discount rather than not at all.
+  tb <- tableish(s)
+  score[tb] <- score[tb] * 0.9
+  # A letter's memo heading ("... ALL PLAN LETTER 22-008 SUPERSEDES ... TO:
+  # ALL MEDI-CAL MANAGED CARE HEALTH PLANS SUBJECT: ...") names the letter
+  # and its topic, so it matches many questions, and says nothing.
+  score[grepl("\\bTO:\\s+ALL\\b|\\bSUBJECT:|\\bFROM:\\s|ALL PLAN LETTER \\d{2}-\\d{3}\\s+(\\(REVISED\\)\\s+)?SUPERSEDES", s, perl = TRUE)] <- -Inf
   if (all(!is.finite(score))) return(NULL)
   i <- which.max(score)
   pick <- i
@@ -982,10 +1072,12 @@ search_letters <- function(question, idx = apl_index(), k = 8, opts = search_opt
   for (lane in opts$vector_lanes) {
     spec <- VECTOR_LANES[[lane]]
     if (is.null(spec)) next
-    v_q <- embed_question(paste0(spec$query_prefix, norm$text), idx$cfg, spec$model)
+    model <- lane_model_for(spec, idx$cfg)
+    if (!identical(lane, "main") && !nzchar(model %||% "")) next
+    v_q <- embed_question(paste0(spec$query_prefix, norm$text), idx$cfg, model)
     if (is.null(v_q)) next
     v_q <- v_q[1, ]
-    v <- if (identical(lane, "main")) vector_lane(idx, v_q, max_issued) else experiment_lane(idx, lane, v_q, max_issued)
+    v <- if (identical(lane, "main")) vector_lane(idx, v_q, max_issued) else side_lane(idx, lane, v_q, max_issued)
     if (is.null(v) || !nrow(v)) next
     v <- v[order(v$d), , drop = FALSE]
     if (is.null(vec)) { vec <- v; qv <- v_q; best_d <- v$d[1] }
@@ -994,8 +1086,11 @@ search_letters <- function(question, idx = apl_index(), k = 8, opts = search_opt
   }
   res$trace$embedded <- !is.null(qv)
   res$trace$vector_ms <- tick()
-  tl <- if (opts$w_title > 0) title_lane(idx, norm$text, eligible) else NULL
-  if (length(tl)) acc <- add_scores(acc, rrf(names(tl), opts$k_rrf), opts$w_title)
+  # Titles: counted in the ranking only when weighted (measured: they cost
+  # more first places than they win, see eval/rerank/README.md), but a
+  # question whose words a title shares is never called a weak match.
+  tl <- title_lane(idx, norm$text, eligible)
+  if (length(tl) && opts$w_title > 0) acc <- add_scores(acc, rrf(names(tl), opts$k_rrf), opts$w_title)
   bm <- NULL
   if (isTRUE(opts$use_bm25) || is.null(vec)) {
     bm <- bm25_lane(idx, norm$text)
@@ -1133,6 +1228,7 @@ search_letters <- function(question, idx = apl_index(), k = 8, opts = search_opt
 
   # 7. excerpt and statement
   res$low_match <- !is.na(best_d) && best_d > opts$low_match && !length(known) && !length(tl)
+  res$absent <- if (length(known)) character() else unknown_names(q, idx)
   first <- letters[has, , drop = FALSE]
   purpose <- NULL
   if (isTRUE(opts$excerpt) && (intent %in% c("status", "lineage", "successor") || just_number(q)) && length(lead) && nrow(first)) {
@@ -1141,13 +1237,33 @@ search_letters <- function(question, idx = apl_index(), k = 8, opts = search_opt
     purpose <- purpose_excerpt(idx, letters[letters$id == lead[1], , drop = FALSE])
     if (!is.null(purpose)) res$excerpt <- purpose
   }
-  if (is.null(purpose) && isTRUE(opts$excerpt) && nrow(first) && !res$low_match) {
-    # The best sentence on the top three letters' best pages, so a better
-    # answer one place down is not passed over; a letter no longer in effect
-    # competes at a discount. A letter named in the question keeps the box.
-    cand <- if (length(known) && first$id[1] %in% known) first[1, , drop = FALSE] else utils::head(first, 3)
-    w <- ifelse(cand$status %in% c("superseded", "retired"), 0.8, 1)
-    ex <- best_excerpt(idx, norm$text, cand$text, qv, weight = w, page = cand$page)
+  if (is.null(purpose) && isTRUE(opts$excerpt) && nrow(first) && !res$low_match && !length(res$absent)) {
+    # The best sentence on the first letter's best pages (excerpt_letters
+    # more letters can compete, at a discount for each place down). Measured
+    # on the harder set, quoting from the first letter's three best passages
+    # finds the right letter and page more often than one passage from each
+    # of the top three. A letter named in the question keeps the box.
+    cand <- if (length(known) && first$id[1] %in% known) first[1, , drop = FALSE] else utils::head(first, opts$excerpt_letters)
+    # A letter no longer in effect competes at a discount: in effect today,
+    # or, for a question about a date, on that date.
+    cur <- if (is.null(as_of)) !cand$status %in% c("superseded", "retired") else in_force(idx, cand$id, as_of)
+    cand$w <- ifelse(cur, 1, 0.8) * opts$excerpt_decay^(seq_len(nrow(cand)) - 1)
+    if (opts$excerpt_passages > 1 && !is.null(vec)) {
+      # More of each letter's best passages, in the order the vector lane put them.
+      more <- do.call(rbind, lapply(seq_len(nrow(cand)), function(j) {
+        v <- vec[vec$id == cand$id[j] & vec$chunk_id != cand$chunk_id[j], , drop = FALSE]
+        v <- utils::head(v[!duplicated(v$chunk_id), , drop = FALSE], opts$excerpt_passages - 1)
+        if (!nrow(v)) return(NULL)
+        r <- cand[rep(j, nrow(v)), , drop = FALSE]
+        r$doc_id <- v$doc_id; r$chunk_id <- v$chunk_id; r$page <- v$page; r$w <- r$w * 0.95
+        r
+      }))
+      if (!is.null(more)) {
+        more$text <- passage_text(idx, more[, c("doc_id", "chunk_id")])
+        cand <- rbind(cand, more)
+      }
+    }
+    ex <- best_excerpt(idx, norm$text, cand$text, qv, weight = cand$w, page = cand$page)
     if (!is.null(ex)) {
       r <- cand[ex$from, , drop = FALSE]
       res$excerpt <- list(id = r$id, page = if (is.na(ex$page)) r$page else ex$page, filename = r$filename,
@@ -1235,7 +1351,7 @@ statement_for <- function(res, idx, letters) {
     out <- c(out, sprintf("Showing letters in force %s. Best match: %s%s.", as_of_text(res$as_of), label(top),
       if (!is.na(r$until)) sprintf(", in force until %s", long_date(r$until)) else ", still in force"))
   } else if (res$intent %in% c("lookup", "successor") && !length(res$named) && !length(res$programs$statements) &&
-             !is.null(letters) && nrow(letters) && !isTRUE(res$low_match)) {
+             !is.null(letters) && nrow(letters) && !isTRUE(res$low_match) && !length(res$absent)) {
     top <- letters$id[1]
     r <- L[L$id == top, , drop = FALSE]
     out <- c(out, sprintf("Best match: %s.%s", label(top), switch(r$status,
@@ -1244,10 +1360,16 @@ statement_for <- function(res, idx, letters) {
       superseded = sprintf(" It was superseded by %s.", paste(idx$superseded_by[[top]], collapse = " and ")),
       "")))
   }
-  if (isTRUE(res$low_match))
+  if (length(res$absent))
+    out <- c(out, sprintf("The letters never mention %s, so they may not cover this. The closest letters are below.",
+                          and_list(res$absent)))
+  else if (isTRUE(res$low_match))
     out <- c(out, "No letter speaks to this directly. The closest passages are below; check them before relying on them.")
   if (length(out)) out
 }
+
+#' "A", "A and B", "A, B and C".
+and_list <- function(x) if (length(x) <= 1) paste(x) else paste(paste(x[-length(x)], collapse = ", "), "and", x[length(x)])
 
 #' A question that is only a letter number: "23-032", "APL 23-032?".
 just_number <- function(q) grepl("(?i)^\\s*(apl\\s*)?[0-9]{2}\\s?-?\\s?[0-9]{1,3}\\s*\\??\\s*$", q, perl = TRUE)
