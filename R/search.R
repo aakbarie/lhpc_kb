@@ -58,7 +58,7 @@ SEARCH_OPTS <- list(
   normalize = TRUE,         # shorthand, spelling, acronyms
   superseded_weight = 0.6,  # a later letter replaced it, and the question did not name it
   out_of_force_weight = 0.5,# as-of questions: not in force on the date asked about
-  recency = 0.1,            # newest letters up to 10% above the oldest
+  recency = 0.3,            # newest letters up to 30% above the oldest; a 1999 letter no one replaced rarely answers today's question
   graph_spread = 0,         # personalised PageRank from the top letters: off, see README (measured no gain)
   graph_seeds = 5,
   graph_mode = "ppr",       # "ppr": raw activation; "lift": activation over global PageRank
@@ -102,6 +102,7 @@ clean_title <- function(t) {
   t <- gsub("\\((Supersedes|Supercedes|Supersede|Replaces)[^)]*\\)", "", t, ignore.case = TRUE)
   t <- sub("\\s*(Superseded|Supserseded|Supersceded|Replaced)\\s+(by|with).*$", "", t, ignore.case = TRUE)
   t <- sub("\\s+(AP[L]?\\s*\\d{2}-\\d{3}\\s+)?Attachments?\\b.*$", "", t)
+  t <- sub("\\s*[-–]?\\s*RETIRED?\\s*$", "", t)
   t <- gsub("\\s+", " ", trimws(t))
   sub("[,;:]$", "", t)
 }
@@ -190,7 +191,14 @@ build_index <- function(cfg) {
     d <- stats::na.omit(issued[idx$superseded_by[[id]]])
     if (length(d)) min(d) else NA_character_
   }, "")
-  letters$status <- ifelse(letters$id %in% sup$older, "superseded", "current")
+  # DHCS marks some letters "RETIRED" in their titles: withdrawn, with no
+  # replacement named. Without the graph, nothing here knows whether any
+  # other letter has been replaced, so no letter may be called current.
+  retired <- grepl("RETIRED?\\s*$", letters$raw_title)
+  idx$has_graph <- nrow(sup) > 0
+  letters$status <- if (idx$has_graph)
+    ifelse(letters$id %in% sup$older, "superseded", ifelse(retired, "retired", "current"))
+  else ifelse(retired, "retired", "unknown")
   idx$letters <- letters
   searchable <- letters$id[letters$in_index]
   idx$replaced_searchable <- unique(sup$older[sup$newer %in% searchable])
@@ -268,7 +276,7 @@ program_letter <- function(idx, prog, as_of = NULL) {
   ids <- prog$letters
   if (!length(ids)) return(character())
   L <- idx$letters[idx$letters$id %in% ids, , drop = FALSE]
-  live <- if (is.null(as_of)) L$status == "current" else in_force(idx, L$id, as_of)
+  live <- if (is.null(as_of)) L$status %in% c("current", "unknown") else in_force(idx, L$id, as_of)
   L <- L[live, , drop = FALSE]
   if (!nrow(L)) return(character())
   L <- L[order(!L$in_index, L$issued, decreasing = c(FALSE, TRUE), method = "radix"), , drop = FALSE]
@@ -417,6 +425,21 @@ stem_terms <- function(w) {
   substr(w, 1, 7)
 }
 
+#' A question as the browser sent it, made safe to search: one string, valid
+#' UTF-8, no control characters, at most `max` characters. Anything else
+#' (a list, two values, bytes that are not text) becomes "" or its first
+#' readable value, never an error that ends the reader's session.
+clean_query <- function(x, max = 500) {
+  x <- tryCatch(as.character(unlist(x))[1], error = function(e) NA_character_)
+  if (!length(x) || is.na(x)) return("")
+  x <- iconv(x, "UTF-8", "UTF-8", sub = "")
+  if (is.na(x)) return("")
+  x <- gsub("[[:cntrl:]]+", " ", x, perl = TRUE)
+  x <- trimws(gsub("\\s+", " ", x, perl = TRUE))
+  if (nchar(x) > max) x <- substr(x, 1, max)
+  x
+}
+
 #' Letter numbers named in the question. "APL 22-006", "apl22-006", "22-006".
 #' Not "PL 10-013" (the older Policy Letter series) and not a year range
 #' such as "2025-2027".
@@ -432,6 +455,23 @@ named_ids <- function(q) {
     out <- c(out, paste("APL", gsub("\\s", "", num)))
   }
   unique(out)
+}
+
+#' Looser ways people write a letter number, kept only when the letter
+#' exists: "APL 22-6", "APL 23032", "2023-032", and a bare "23032". A five-
+#' digit number that is not a letter (a ZIP code) is ignored.
+loose_ids <- function(q, known_ids) {
+  out <- character()
+  m <- regmatches(q, gregexpr("(?i)\\bapl\\s?(\\d{2})\\s?-\\s?(\\d{1,2})\\b", q, perl = TRUE))[[1]]
+  for (h in m) {
+    p <- regmatches(h, regexec("(\\d{2})\\s?-\\s?(\\d{1,2})", h))[[1]]
+    out <- c(out, sprintf("APL %s-%03d", p[2], as.integer(p[3])))
+  }
+  m <- regmatches(q, gregexpr("(?<![\\d-])(?:19|20)(\\d{2})\\s?-\\s?(\\d{3})(?![\\d-])", q, perl = TRUE))[[1]]
+  for (h in m) out <- c(out, sprintf("APL %s-%s", substr(h, 3, 4), sub(".*-\\s?", "", h)))
+  m <- regmatches(q, gregexpr("(?<![\\d-])(\\d{2})(\\d{3})(?![\\d-])", q, perl = TRUE))[[1]]
+  for (h in m) out <- c(out, sprintf("APL %s-%s", substr(h, 1, 2), substr(h, 3, 5)))
+  intersect(unique(out), known_ids)
 }
 
 #' The date range a question asks about: "in 2019" is the year, "in mid-2020"
@@ -538,12 +578,19 @@ normalize_question <- function(q, idx, short_words = 3) {
 embed_question <- function(text, cfg, model = NULL) {
   if (identical(cfg$embed_provider, "ollama") || !is.null(model)) {
     model <- model %||% (if (nzchar(cfg$embed_model)) cfg$embed_model else "nomic-embed-text")
+    # After a failure, rest for a minute rather than make every search wait
+    # out the timeout; search runs on words alone meanwhile, and says so.
+    if (!is.null(.search_cache$embed_down) && Sys.time() < .search_cache$embed_down) return(NULL)
     r <- tryCatch(
       httr2::request(paste0(sub("/+$", "", cfg$ollama_base_url), "/api/embed")) |>
         httr2::req_body_json(list(model = model, input = as.list(text), keep_alive = -1)) |>
-        httr2::req_timeout(15) |> httr2::req_perform() |> httr2::resp_body_json(simplifyVector = TRUE),
+        httr2::req_timeout(8) |> httr2::req_perform() |> httr2::resp_body_json(simplifyVector = TRUE),
       error = function(e) NULL)
-    if (is.null(r) || is.null(r$embeddings)) return(NULL)
+    if (is.null(r) || is.null(r$embeddings)) {
+      .search_cache$embed_down <- Sys.time() + 60
+      return(NULL)
+    }
+    .search_cache$embed_down <- NULL
     return(r$embeddings)
   }
   tryCatch(kb_embedder(cfg)(text), error = function(e) NULL)
@@ -721,12 +768,38 @@ strip_headers <- function(text) {
   gsub(" {2,}", " ", t)
 }
 
+#' A passage cut at DHCS's running headers ("ALL PLAN LETTER 22-008 Page
+#' 15"), each piece with the page it is on. A passage that starts on page 14
+#' and runs onto 15 is two pieces, so a sentence quoted from the second is
+#' cited as page 15.
+page_segments <- function(text, page) {
+  if (is.na(text)) return(list(text = character(), page = integer()))
+  hdr <- "(?i)ALL\\s+PLAN\\s+LETTER\\s+\\d{2}-\\d{3}(?:\\s+\\(REVISED\\))?(?:\\s+SUPERSEDES\\s+[A-Z0-9 ,&-]+?)?\\s+Page\\s+(\\d+)"
+  m <- gregexpr(hdr, text, perl = TRUE)[[1]]
+  if (m[1] < 0) return(list(text = text, page = as.integer(page)))
+  starts <- c(1L, as.integer(m))
+  ends <- c(as.integer(m) - 1L, nchar(text))
+  cs <- attr(m, "capture.start")[, 1]; cl <- attr(m, "capture.length")[, 1]
+  pages <- c(as.integer(page), as.integer(substring(text, cs, cs + cl - 1L)))
+  # Never earlier than the page the passage starts on (a cover page's own
+  # numbering can lag), and never a jump of more than one page per header.
+  pages <- pmax(pages, as.integer(page))
+  list(text = substring(text, starts, ends), page = pages)
+}
+
 split_sentences <- function(text) {
   t <- strip_headers(text)
   s <- unlist(strsplit(t, "(?<=[.;:!?])\\s+(?=[A-Z(•●\\d])|\\s+(?=[•●▪]\\s)", perl = TRUE))
   s <- trimws(s)
-  s <- s[nchar(s) >= 25 & !garbled(s)]
-  ifelse(nchar(s) > 420, paste0(substr(s, 1, 417), "..."), s)
+  # A footnote marker extracted onto the front of a sentence ("16 The timely
+  # access standard ...") is not part of it.
+  s <- sub("^\\d{1,2}\\s+(?=[A-Z][a-z])", "", s, perl = TRUE)
+  keep <- which(nchar(s) >= 25 & !garbled(s))
+  out <- s[keep]
+  out <- ifelse(nchar(out) > 420, paste0(substr(out, 1, 417), "..."), out)
+  # Where each kept sentence stood, so a quote joins only neighbours.
+  attr(out, "pos") <- keep
+  out
 }
 
 #' "April 8, 2021": no padded day, on every platform.
@@ -758,8 +831,17 @@ garbled <- function(s) {
 
 #' The sentences on the top page that answer the question best: closest in
 #' meaning (one batched embedding call), with shared words as a tie-breaker.
-best_excerpt <- function(idx, question, text, qv = NULL, n = 2) {
-  s <- split_sentences(text)
+best_excerpt <- function(idx, question, text, qv = NULL, n = 2, weight = rep(1, length(text)),
+                         page = rep(NA_integer_, length(text))) {
+  # Several passages may compete: each sentence remembers which passage and
+  # which page it came from, and a passage's weight (lower for a letter no
+  # longer in effect) scales its sentences' scores.
+  segs <- lapply(seq_along(text), function(j) page_segments(text[j], page[j]))
+  per <- lapply(segs, function(g) lapply(g$text, split_sentences))
+  src <- unlist(lapply(seq_along(per), function(j) rep(j, sum(lengths(per[[j]])))))
+  pg <- unlist(lapply(seq_along(per), function(j) rep(segs[[j]]$page, lengths(per[[j]]))))
+  pos <- unlist(lapply(per, function(pp) unlist(lapply(pp, function(x) attr(x, "pos") %||% integer()))))
+  s <- unlist(lapply(per, function(pp) unlist(lapply(pp, as.character))))
   if (!length(s)) return(NULL)
   terms <- unique(stem_terms(content_terms(question)))
   lex <- vapply(s, function(x) {
@@ -772,11 +854,27 @@ best_excerpt <- function(idx, question, text, qv = NULL, n = 2) {
     if (!is.null(sv) && nrow(sv) == length(s))
       sem <- as.numeric(sv %*% qv) / (sqrt(rowSums(sv^2)) * sqrt(sum(qv^2)))
   }
-  score <- sem + 0.3 * lex
+  score <- (sem + 0.3 * lex) * weight[src]
+  # A fragment of a list ("3) Enhanced Coordination of Care;") matches the
+  # words but says nothing; quote whole statements.
+  words <- lengths(strsplit(s, "\\s+"))
+  score[words < 8] <- -Inf
+  if (all(!is.finite(score))) return(NULL)
   i <- which.max(score)
   pick <- i
-  if (n > 1 && i < length(s) && nchar(s[i]) < 160) pick <- c(i, i + 1)
-  paste(s[pick], collapse = " ")
+  # The next sentence joins only from the same page, so the quote has one page.
+  if (n > 1 && i < length(s) && src[i + 1] == src[i] && identical(pg[i + 1], pg[i]) &&
+      pos[i + 1] == pos[i] + 1L && nchar(s[i]) < 160)
+    pick <- c(i, i + 1)
+  list(text = paste(s[pick], collapse = " "), from = src[i], page = pg[i])
+}
+
+#' Under a quote from a letter no longer in effect: say so, there.
+excerpt_note <- function(r) {
+  switch(r$status %||% "",
+    superseded = sprintf("From a letter DHCS has since replaced with %s.", r$superseded_by),
+    retired = "From a letter DHCS lists as retired.",
+    NULL)
 }
 
 #' A letter's own statement of what it is for, from its first page.
@@ -832,14 +930,14 @@ highlight <- function(text, question, width = 300, around = TRUE) {
 search_letters <- function(question, idx = apl_index(), k = 8, opts = search_opts()) {
   t_start <- Sys.time()
   tick <- function() { t <- as.numeric(Sys.time() - t_start) * 1000; t_start <<- Sys.time(); round(t, 1) }
-  q <- trimws(question %||% "")
+  q <- clean_query(question)
   res <- list(question = q, letters = NULL, statement = NULL, excerpt = NULL, passages = NULL,
               notice = NULL, trace = list())
   if (!nzchar(q)) return(res)
   L <- idx$letters
 
   # 1. understand
-  named <- named_ids(q)
+  named <- unique(c(named_ids(q), loose_ids(q, L$id)))
   known <- intersect(named, L$id)
   unknown <- setdiff(named, L$id)
   as_of <- if (isTRUE(opts$use_as_of)) question_as_of(q) else NULL
@@ -915,7 +1013,8 @@ search_letters <- function(question, idx = apl_index(), k = 8, opts = search_opt
     # Only when the letter that replaced it is in the index: if DHCS's newer
     # letter has not been saved yet, the older one is still the best text
     # there is, and it is shown with its replacement named.
-    stale <- names(acc) %in% idx$replaced_searchable & !names(acc) %in% known
+    stale <- (names(acc) %in% idx$replaced_searchable |
+              names(acc) %in% idx$letters$id[idx$letters$status == "retired"]) & !names(acc) %in% known
     acc[stale] <- acc[stale] * opts$superseded_weight
   } else {
     out <- !in_force(idx, names(acc), as_of) & !names(acc) %in% known
@@ -1019,16 +1118,25 @@ search_letters <- function(question, idx = apl_index(), k = 8, opts = search_opt
   res$low_match <- !is.na(best_d) && best_d > opts$low_match && !length(known) && !length(tl)
   first <- letters[has, , drop = FALSE]
   purpose <- NULL
-  if (isTRUE(opts$excerpt) && intent %in% c("status", "lineage", "successor") && length(lead) && nrow(first)) {
+  if (isTRUE(opts$excerpt) && (intent %in% c("status", "lineage", "successor") || just_number(q)) && length(lead) && nrow(first)) {
     # "Is X still in effect?" is answered by the statement; the passage worth
     # showing is what the answering letter says it is for.
     purpose <- purpose_excerpt(idx, letters[letters$id == lead[1], , drop = FALSE])
     if (!is.null(purpose)) res$excerpt <- purpose
   }
   if (is.null(purpose) && isTRUE(opts$excerpt) && nrow(first) && !res$low_match) {
-    ex <- best_excerpt(idx, norm$text, first$text[1], qv)
-    if (!is.null(ex)) res$excerpt <- list(id = first$id[1], page = first$page[1],
-                                          filename = first$filename[1], html = highlight(ex, norm$text, width = 1000, around = FALSE))
+    # The best sentence on the top three letters' best pages, so a better
+    # answer one place down is not passed over; a letter no longer in effect
+    # competes at a discount. A letter named in the question keeps the box.
+    cand <- if (length(known) && first$id[1] %in% known) first[1, , drop = FALSE] else utils::head(first, 3)
+    w <- ifelse(cand$status %in% c("superseded", "retired"), 0.8, 1)
+    ex <- best_excerpt(idx, norm$text, cand$text, qv, weight = w, page = cand$page)
+    if (!is.null(ex)) {
+      r <- cand[ex$from, , drop = FALSE]
+      res$excerpt <- list(id = r$id, page = if (is.na(ex$page)) r$page else ex$page, filename = r$filename,
+                          html = highlight(ex$text, norm$text, width = 1000, around = FALSE),
+                          note = excerpt_note(r))
+    }
   }
   res$statement <- statement_for(res, idx, letters)
   res$trace$excerpt_ms <- tick()
@@ -1046,7 +1154,19 @@ statement_for <- function(res, idx, letters) {
   label <- function(id) {
     r <- L[L$id == id, , drop = FALSE]
     if (!nrow(r)) return(id)
-    sprintf("%s, %s (issued %s)", id, r$title, long_date(r$issued))
+    # A letter DHCS names but no longer lists has neither title nor date.
+    paste0(id, if (!is.na(r$title) && nzchar(r$title)) paste0(", ", r$title),
+           if (!is.na(r$issued) && nzchar(r$issued)) sprintf(" (issued %s)", long_date(r$issued)))
+  }
+  issued_of <- stats::setNames(L$issued, L$id)
+  # "superseded by APL 14-008 on July 10, 2014 and APL 16-012 on September
+  # 27, 2016": each replacement with its own date.
+  replaced_by <- function(id) {
+    by <- idx$superseded_by[[id]] %||% character()
+    d <- issued_of[by]
+    by <- by[order(d, na.last = TRUE)]; d <- issued_of[by]
+    paste(ifelse(is.na(d) | !nzchar(d), by, paste(by, "on", vapply(d, function(x) if (is.na(x)) "" else long_date(x), ""))),
+          collapse = " and ")
   }
   out <- character()
   for (u in res$unknown %||% character())
@@ -1056,22 +1176,43 @@ statement_for <- function(res, idx, letters) {
   for (id in res$named %||% character()) {
     r <- L[L$id == id, , drop = FALSE]
     by <- idx$superseded_by[[id]]
+    if (!is.null(res$as_of) && res$intent != "lineage") {
+      # "Was APL 23-032 in effect in 2020?" is a question about that date,
+      # not about today: answer it from the issue and replacement dates.
+      when <- as_of_text(res$as_of)
+      out <- c(out, if (!is.na(r$issued) && r$issued > format(res$as_of[2]))
+        sprintf("%s was not in effect %s: it was issued %s.", id, when, long_date(r$issued))
+      else if (!is.na(r$until) && r$until <= format(res$as_of[1]))
+        sprintf("%s was not in effect %s: it was superseded by %s.", id, when, replaced_by(id))
+      else sprintf("%s was in effect %s%s.", id, when,
+        if (length(by)) sprintf(" (issued %s; later superseded by %s)", long_date(r$issued), replaced_by(id))
+        else if (!is.na(r$issued)) sprintf(" (issued %s)", long_date(r$issued)) else ""))
+      next
+    }
+    if (!isTRUE(r$in_index) && res$intent != "lineage") {
+      # Listed by DHCS but not saved here: say what is known, and where to read it.
+      out <- c(out, sprintf("%s is listed by DHCS but is not in this index yet, so its text cannot be searched here; open it on the DHCS site.", label(id)))
+      if (length(by)) out <- c(out, sprintf("It was superseded by %s.", replaced_by(id)))
+      next
+    }
     if (res$intent == "lineage") {
       prev <- idx$supersedes[[id]]
       out <- c(out, if (length(prev)) sprintf("%s replaced %s.", id, paste(vapply(prev, label, ""), collapse = "; "))
                     else sprintf("No earlier letter is recorded as replaced by %s.", id))
     } else if (length(by)) {
       now <- successors_in_force(idx, id)
-      out <- c(out, sprintf("%s is no longer in effect. It was superseded by %s%s.", id,
-        paste(by, collapse = " and "), if (!is.na(r$until)) paste0(" on ", long_date(r$until)) else ""))
+      out <- c(out, sprintf("%s is no longer in effect. It was superseded by %s.", id, replaced_by(id)))
       if (length(now) && !identical(sort(now), sort(by)))
         out <- c(out, sprintf("The letter in force now is %s.", paste(vapply(now, label, ""), collapse = "; ")))
-    } else if (res$intent == "status") {
-      out <- c(out, sprintf("%s is current: no later letter supersedes it.", label(id)))
+    } else if (res$intent == "status" || just_number(res$question)) {
+      out <- c(out, switch(r$status,
+        retired = sprintf("%s is no longer in effect: DHCS lists it as retired, with no replacement named.", label(id)),
+        unknown = sprintf("This installation cannot say whether %s is still in effect: its letter graph has not been built.", id),
+        sprintf("%s is current: no later letter supersedes it.", label(id))))
     }
   }
   out <- c(out, res$programs$statements)
-  if (!is.null(res$as_of) && !is.null(letters) && nrow(letters)) {
+  if (!is.null(res$as_of) && !length(res$named) && !is.null(letters) && nrow(letters)) {
     top <- letters$id[1]
     r <- L[L$id == top, , drop = FALSE]
     out <- c(out, sprintf("Showing letters in force %s. Best match: %s%s.", as_of_text(res$as_of), label(top),
@@ -1080,14 +1221,19 @@ statement_for <- function(res, idx, letters) {
              !is.null(letters) && nrow(letters) && !isTRUE(res$low_match)) {
     top <- letters$id[1]
     r <- L[L$id == top, , drop = FALSE]
-    out <- c(out, sprintf("Best match: %s. %s", label(top),
-      if (r$status == "current") "It is current."
-      else sprintf("It was superseded by %s.", paste(idx$superseded_by[[top]], collapse = " and "))))
+    out <- c(out, sprintf("Best match: %s.%s", label(top), switch(r$status,
+      current = " It is current.",
+      retired = " DHCS lists it as retired.",
+      superseded = sprintf(" It was superseded by %s.", paste(idx$superseded_by[[top]], collapse = " and ")),
+      "")))
   }
   if (isTRUE(res$low_match))
     out <- c(out, "No letter speaks to this directly. The closest passages are below; check them before relying on them.")
   if (length(out)) out
 }
+
+#' A question that is only a letter number: "23-032", "APL 23-032?".
+just_number <- function(q) grepl("(?i)^\\s*(apl\\s*)?[0-9]{2}\\s?-?\\s?[0-9]{1,3}\\s*\\??\\s*$", q, perl = TRUE)
 
 #' Print a search result to the console.
 print_search <- function(res) {

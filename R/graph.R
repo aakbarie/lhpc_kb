@@ -254,6 +254,36 @@ check_supersession_direction <- function(edges, dates) {
   edges
 }
 
+#' Supersession of the older Policy Letter series is not supersession of the
+#' APL with the same number.
+#'
+#' DHCS's list sometimes says "APL 02-003 ... Superseded by APL 16-012" when
+#' APL 16-012's own title says it supersedes PL 02-003, a Policy Letter on a
+#' different subject (credentialing, not threshold languages). The newer
+#' letter's own words win: when its title names "PL nn-nnn" and never
+#' "APL nn-nnn", the edge to APL nn-nnn is dropped and named.
+check_supersession_series <- function(edges, catalog) {
+  sup <- which(edges$relationship_type == "supersedes")
+  if (!length(sup)) return(edges)
+  apls <- catalog[catalog$doc_kind == "apl", , drop = FALSE]
+  title_of <- setNames(apls$title, node_id("apl", vapply(apl_ids(apls$policy_number),
+                       function(x) x[1] %||% NA_character_, "")))
+  bad <- sup[vapply(sup, function(i) {
+    t <- title_of[edges$source[i]]
+    if (is.na(t)) return(FALSE)
+    num <- sub("^apl:", "", edges$target[i])
+    pl <- grepl(sprintf("(?i)(?<![A-Za-z])PL\\s*%s", num), t, perl = TRUE)
+    apl <- grepl(sprintf("(?i)APL\\s*%s", num), t, perl = TRUE)
+    pl && !apl
+  }, logical(1))]
+  if (length(bad)) {
+    message("  dropping ", length(bad), " supersedes edge(s) whose newer letter replaced the PL, not the APL:")
+    for (i in bad) message(sprintf("    %s -> %s  [%s]", edges$source[i], edges$target[i], edges$evidence[i]))
+    edges <- edges[-bad, , drop = FALSE]
+  }
+  edges
+}
+
 #' One row per edge, with the evidence of every source that stated it.
 #' A supersession stated in the title AND by the list page is one edge with
 #' two witnesses, not two edges.
@@ -413,6 +443,7 @@ build_graph <- function(cfg = kb_config(), mine_text = TRUE, csv = TRUE) {
   edges <- do.call(rbind, Filter(Negate(is.null), edges))
   edges <- merge_edge_evidence(edges)
   edges <- check_supersession_direction(edges, apl_issue_dates(catalog, reg))
+  edges <- check_supersession_series(edges, catalog)
 
   # Mint an APL node for every APL referenced by anything, so no edge
   # dangles, and for every letter in the catalog, so a letter nothing cites

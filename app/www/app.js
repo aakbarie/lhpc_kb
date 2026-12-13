@@ -7,8 +7,10 @@
   $(document).on("input", "#q", function () {
     if (window.Shiny && Shiny.setInputValue) Shiny.setInputValue("q_typed", this.value);
   });
-  $(document).on("keydown", "#q", function (e) {
-    if (e.key === "Enter") { e.preventDefault(); send("q_submit", { value: this.value, at: Date.now() }); }
+  // Enter in the box and the Search button both submit the form.
+  $(document).on("submit", "form.search", function (e) {
+    e.preventDefault();
+    send("q_submit", { value: $("#q").val(), at: Date.now() });
   });
   $(document).on("click", "button.example", function () {
     var q = this.getAttribute("data-q");
@@ -18,18 +20,62 @@
 
   // Letters open beside the results. A modified click (new tab, new window)
   // is left to the browser, since every link is also a real link to the PDF.
+  // So is any click on a phone: its own PDF viewer, full screen, reads far
+  // better than a frame a third of the width of a laptop's.
+  var opener = null;
+  var phone = window.matchMedia("(max-width: 767.98px)");
   $(document).on("click", "a.apl-open", function (e) {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0 || phone.matches) return;
     e.preventDefault();
+    opener = this;
     send("open_letter", { id: this.getAttribute("data-id"), page: this.getAttribute("data-page"), at: Date.now() });
   });
+  function closeViewer() {
+    send("close_viewer", Date.now());
+    // Back to the link that opened it, if it is still on the page.
+    if (opener && document.body.contains(opener)) opener.focus();
+  }
   $(document).on("keydown", function (e) {
-    if (e.key === "Escape" && $("#main").hasClass("has-viewer") && !$(".modal.show").length)
-      send("close_viewer", Date.now());
+    if (e.key === "Escape" && $("#main").hasClass("has-viewer") && !$(".modal.show").length) closeViewer();
+  });
+  $(document).on("click", ".viewer-card .btn-close", function (e) { e.preventDefault(); closeViewer(); });
+
+  // When a letter opens, take the reader to it: focus its header (keyboard
+  // and screen-reader users land there), and below the two-column width,
+  // where it sits above the results, scroll it into view.
+  $(document).on("shiny:value", function (e) {
+    if (e.name !== "viewer") return;
+    setTimeout(function () {
+      var head = document.querySelector(".viewer-card .viewer-title");
+      if (!head) return;
+      var narrow = window.matchMedia("(max-width: 991.98px)").matches;
+      head.focus({ preventScroll: !narrow });
+      if (narrow) document.querySelector(".viewer-card").scrollIntoView({ block: "start" });
+    }, 0);
+  });
+
+  // Dialogs: named by their title, and focus returns to what opened them.
+  var modalOpener = null;
+  $(document).on("show.bs.modal", function (e) {
+    modalOpener = document.activeElement;
+    var title = $(e.target).find(".modal-title").first();
+    if (title.length) {
+      if (!title.attr("id")) title.attr("id", "modal-title-" + Date.now());
+      $(e.target).find(".modal-dialog").attr("aria-labelledby", title.attr("id"));
+      $(e.target).attr("aria-labelledby", title.attr("id"));
+    }
+  });
+  $(document).on("hidden.bs.modal", function () {
+    if (modalOpener && document.body.contains(modalOpener)) modalOpener.focus();
+    modalOpener = null;
   });
 
   $(document).on("shiny:connected", function () {
     Shiny.addCustomMessageHandler("set_query", function (q) { $("#q").val(q); });
+    Shiny.addCustomMessageHandler("forget_key", function (msg) {
+      $("#llm_key").val("");
+      Shiny.setInputValue("llm_key", "");
+    });
     Shiny.addCustomMessageHandler("viewer_open", function (on) {
       $("#main").toggleClass("has-viewer", !!on);
     });

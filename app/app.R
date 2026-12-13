@@ -25,6 +25,16 @@ addResourcePath("letters", PDF_DIR)
 
 READY <- kb_readiness(CFG)
 readiness_report(READY)
+# Readiness is shared by every session and re-checked at most once a minute,
+# so a component that comes up or goes down after start-up shows for
+# everyone, without a restart.
+READY_AT <- Sys.time()
+readiness_now <- function(force = FALSE) {
+  if (force || difftime(Sys.time(), READY_AT, units = "secs") > 60) {
+    READY <<- kb_readiness(CFG); READY_AT <<- Sys.time()
+  }
+  READY
+}
 IDX <- apl_index(CFG)
 # Re-read when ingest or build_graph rewrites the index or graph, so a
 # running app picks up new letters without a restart.
@@ -63,9 +73,11 @@ status_badge <- function(r, as_of = NULL) {
     return(span(class = paste("badge", if (live) "badge-current" else "badge-old"),
                 if (live) paste("In force", as_of_text(as_of)) else paste("Not in force", as_of_text(as_of))))
   }
-  if (identical(r$status, "superseded"))
-    span(class = "badge badge-old", paste("Superseded by", r$superseded_by))
-  else span(class = "badge badge-current", "Current")
+  switch(r$status %||% "unknown",
+    superseded = span(class = "badge badge-old", paste("Superseded by", r$superseded_by)),
+    retired = span(class = "badge badge-old", "Retired"),
+    current = span(class = "badge badge-current", "Current"),
+    NULL)   # unknown: no graph, so no claim either way
 }
 
 #' Turn "APL 23-032" in a plain sentence into a link to that letter.
@@ -101,7 +113,8 @@ letter_item <- function(r, res, i) {
       "This letter is not in the index yet. ",
       if (!is.na(r$source_url) && nzchar(r$source_url)) tags$a(href = r$source_url, target = "_blank", rel = "noopener", "Open it on the DHCS site")),
     if (length(pages)) div(class = "pages", "Pages:",
-      lapply(pages, function(pg) open_link(r$id, pg, pg, r$filename))))
+      lapply(pages, function(pg) tagAppendAttributes(open_link(r$id, pg, pg, r$filename),
+                                                      `aria-label` = sprintf("%s, page %s", r$id, pg)))))
 }
 
 response_ui <- function(res, ready_now, answer = NULL, llm_on = FALSE) {
@@ -112,13 +125,19 @@ response_ui <- function(res, ready_now, answer = NULL, llm_on = FALSE) {
     return(div(class = "empty", p("Nothing in the letters matches that. Try other words, or an APL number.")))
   L <- res$letters
   tagList(
-    if (!ready(ready_now, "embed")) readiness_notice(ready_now, "embed"),
-    div(class = "response", `aria-live` = "polite",
+    if (!ready(ready_now, "embed")) readiness_notice(ready_now, "embed")
+    else if (isFALSE(res$trace$embedded)) div(class = "alert alert-secondary small mb-3", role = "status",
+      strong("Search by meaning is unavailable right now. "),
+      "The embedding model did not answer, so these results match your words only."),
+    div(class = "visually-hidden", role = "status",
+      if (!is.null(L) && nrow(L)) sprintf("%d letters found.", nrow(L)) else "No letters found."),
+    div(class = "response",
       lapply(res$statement %||% character(), function(s) p(class = "statement", linkify(s, res))),
       if (!is.null(res$excerpt)) tags$figure(class = "excerpt",
         tags$blockquote(HTML(res$excerpt$html)),
         tags$figcaption(open_link(res$excerpt$id, res$excerpt$page,
-                                  sprintf("%s, page %s", res$excerpt$id, res$excerpt$page), res$excerpt$filename))),
+                                  sprintf("%s, page %s", res$excerpt$id, res$excerpt$page), res$excerpt$filename),
+          if (!is.null(res$excerpt$note)) span(class = "excerpt-note", res$excerpt$note))),
       answer_ui(answer, res, llm_on)),
     if (!is.null(L) && nrow(L)) tagList(
       h2(class = "results-heading", "Letters"),
@@ -138,13 +157,24 @@ answer_ui <- function(answer, res, llm_on) {
     div(class = "answer-foot",
       if (nrow(bad)) span(class = "text-warning-emphasis",
         "Cited but not among the passages search returned: ", paste(bad$cite, collapse = "; "), ". ")
-      else if (nrow(answer$citations)) span("Every citation matches a passage below. "),
+      else if (nrow(answer$citations)) span("Every letter and page cited is among the passages below. "),
       span(sprintf("Written by %s in %.1f s. Check it against the letters.", answer$model, answer$ms / 1000))))
 }
+
+close_button <- function()
+  tags$button(type = "button", class = "btn-close", `aria-label` = "Close the letter")   # app.js closes it
 
 viewer_ui <- function(id, page) {
   r <- IDX$letters[IDX$letters$id == id, , drop = FALSE]
   if (!nrow(r) || is.na(r$filename)) return(NULL)
+  if (!file.exists(file.path(PDF_DIR, r$filename))) return(div(class = "viewer-card",
+    div(class = "viewer-head",
+      div(class = "viewer-title", strong(id), span(r$title)),
+      div(class = "viewer-actions", close_button())),
+    div(class = "p-3",
+      p("The PDF of this letter is not on this server, though its text is indexed."),
+      if (!is.na(r$source_url) && nzchar(r$source_url))
+        tags$a(href = r$source_url, target = "_blank", rel = "noopener", "Open it on the DHCS site"))))
   url <- letter_url(r$filename, page)
   # A query string that changes with each open makes the frame reload, so a
   # second page of the same letter actually jumps there.
@@ -155,14 +185,15 @@ viewer_ui <- function(id, page) {
   src <- paste0(src, "&navpanes=0&view=FitH")
   div(class = "viewer-card",
     div(class = "viewer-head",
-      div(class = "viewer-title", strong(id), span(r$title)),
+      div(class = "viewer-title", tabindex = "-1", strong(id), span(r$title)),
       div(class = "viewer-actions",
+        status_badge(transform(r, superseded_by = paste(IDX$superseded_by[[id]] %||% character(), collapse = ", "))),
         span(class = "viewer-page", paste("Page", page)),
         tags$a(href = url, target = "_blank", rel = "noopener", "New tab"),
         if (!is.na(r$source_url) && nzchar(r$source_url))
-          tags$a(href = r$source_url, target = "_blank", rel = "noopener", "DHCS original"),
-        tags$button(type = "button", class = "btn-close", `aria-label` = "Close the letter",
-                    onclick = "Shiny.setInputValue('close_viewer', Date.now(), {priority: 'event'})"))),
+          tags$a(href = r$source_url, target = "_blank", rel = "noopener", "DHCS original",
+                 span(class = "visually-hidden", "(opens in a new tab)")),
+        close_button())),
     tags$iframe(src = src, class = "viewer-frame", title = sprintf("%s, page %s", id, page)))
 }
 
@@ -179,7 +210,7 @@ answer_settings_ui <- function(cur) {
     p(class = "small text-body-secondary",
       "Search never uses a language model. Turn one on and each result gets a button that writes a short",
       " answer from the passages search found, citing them."),
-    radioButtons("llm_mode", NULL, choices, selected = if (cur$mode %in% choices) cur$mode else "off"),
+    radioButtons("llm_mode", "Written answers", choices, selected = if (cur$mode %in% choices) cur$mode else "off"),
     if (own_model_allowed()) conditionalPanel("input.llm_mode == 'own'",
       div(class = "own-model",
         selectInput("llm_provider", "Provider", LLM_PROVIDERS, selected = own$provider),
@@ -216,9 +247,13 @@ theme <- bs_theme(
   code_font = font_collection("SFMono-Regular", "Menlo", "Consolas", "monospace"),
   "font-size-base" = "1rem", "line-height-base" = 1.55, "border-radius" = "0.375rem")
 
-ui <- page_fluid(
+# Built per page load, so the collection line names the newest letter even
+# after the index is rebuilt under a running app.
+ui <- function(req) page_fluid(
   theme = theme,
   title = "APL Search",
+  lang = "en",
+  tags$a(href = "#main", class = "visually-hidden-focusable skip-link", "Skip to results"),
   tags$head(tags$link(rel = "stylesheet", href = "app.css"), tags$script(src = "app.js"),
             tags$meta(name = "description", content = "Search DHCS All Plan Letters for Medi-Cal managed care.")),
   div(class = "shell",
@@ -232,24 +267,27 @@ ui <- page_fluid(
         actionLink("settings_link", "Answer settings"),
         actionLink("status_link", "Status"))),
     uiOutput("banner"),
-    tags$form(class = "search", role = "search", onsubmit = "return false;",
+    tags$form(class = "search", role = "search",
       tags$label(`for` = "q", class = "visually-hidden", "Search the All Plan Letters"),
-      tags$input(id = "q", type = "search", class = "form-control form-control-lg", autocomplete = "off",
-                 placeholder = "Ask about a requirement, or type an APL number", autofocus = NA),
+      div(class = "search-row",
+        tags$input(id = "q", type = "search", class = "form-control form-control-lg", autocomplete = "off",
+                   placeholder = "Ask about a requirement, or type an APL number", autofocus = NA),
+        tags$button(type = "submit", class = "btn btn-primary btn-lg search-go", "Search")),
       div(class = "examples", span("Try:"),
         lapply(EXAMPLES, function(e) tags$button(type = "button", class = "example", `data-q` = e, e)))),
-    div(id = "main", class = "main",
-      div(class = "results-col", uiOutput("response")),
-      div(class = "viewer-col", uiOutput("viewer"))),
-    tags$footer(class = "footer",
-      p("Search ranks the letters without a language model. Passages are DHCS's own words; open the letter",
-        " and read the page before relying on one. This is a search tool, not legal advice."),
-      uiOutput("debug"))))
+    tags$main(id = "main", class = "main", tabindex = "-1",
+      div(class = "results-col", uiOutput("response"),
+        tags$footer(class = "footer",
+          p("Search ranks the letters without a language model. Passages are DHCS's own words; open the letter",
+            " and read the page before relying on one. This is a search tool, not legal advice."),
+          uiOutput("debug"))),
+      div(class = "viewer-col", uiOutput("viewer")))))
 
 # --- server -------------------------------------------------------------------
 
 server <- function(input, output, session) {
-  ready_now <- reactiveVal(READY)
+  ready_now <- reactiveVal(readiness_now())
+  observe({ invalidateLater(60000); ready_now(readiness_now()) })
   query <- reactiveVal("")
   answer <- reactiveVal(NULL)
   open <- reactiveVal(NULL)
@@ -259,21 +297,23 @@ server <- function(input, output, session) {
     st <- llm_state()
     switch(st$mode, server = server_llm(CFG), own = st$own, NULL)
   })
-  debug <- reactive(identical(parseQueryString(session$clientData$url_search)$debug, "1"))
+  debug <- reactive(identical(as.character(parseQueryString(session$clientData$url_search)$debug)[1], "1"))
 
-  # A shared link (?q=...) runs its search on arrival.
+  # A shared link (?q=...) runs its search on arrival, and Back or Forward
+  # brings back the search that address names.
+  via <- reactiveVal("url")
   observe({
-    q <- parseQueryString(session$clientData$url_search)$q
-    if (!is.null(q) && nzchar(q)) {
+    q <- clean_query(parseQueryString(session$clientData$url_search)$q)
+    if (!identical(q, isolate(query()))) {
       session$sendCustomMessage("set_query", q)
-      query(q)
+      via("url"); query(q)
     }
-  }) |> bindEvent(session$clientData$url_search, once = TRUE)
+  }) |> bindEvent(session$clientData$url_search)
 
   # Typing searches after a pause; Enter or an example searches at once.
   typed <- debounce(reactive(input$q_typed), 400)
-  observe({ q <- trimws(typed()); if (nchar(q) >= 3 || !nzchar(q)) query(q) }) |> bindEvent(typed())
-  observe(query(trimws(input$q_submit$value %||% ""))) |> bindEvent(input$q_submit)
+  observe({ q <- clean_query(typed()); if (nchar(q) >= 3 || !nzchar(q)) { via("typed"); query(q) } }) |> bindEvent(typed())
+  observe({ via("submit"); query(clean_query(input$q_submit$value)) }) |> bindEvent(input$q_submit)
 
   result <- reactive({
     q <- query()
@@ -282,10 +322,19 @@ server <- function(input, output, session) {
   }) |> bindCache(query(), index_stamp())
 
   # The address bar carries the question, so a search can be shared as a link.
+  # A search is a history entry, so Back returns to the last one. Typing
+  # refines one entry rather than adding one per pause; arriving from Back
+  # (the address already names this search) adds nothing.
+  last_via <- "url"
   observe({
     q <- query()
     answer(NULL)
-    updateQueryString(if (nzchar(q)) paste0("?q=", utils::URLencode(q, reserved = TRUE)) else "?", mode = "replace")
+    how <- isolate(via())
+    if (!identical(clean_query(isolate(parseQueryString(session$clientData$url_search)$q)), q)) {
+      mode <- if (how == "typed" && last_via == "typed") "replace" else "push"
+      updateQueryString(if (nzchar(q)) paste0("?q=", utils::URLencode(q, reserved = TRUE)) else "?", mode = mode)
+    }
+    last_via <<- how
   }) |> bindEvent(query(), ignoreInit = TRUE)
 
   output$banner <- renderUI(readiness_banner(ready_now()))
@@ -306,9 +355,16 @@ server <- function(input, output, session) {
   }) |> bindEvent(input$ask)
 
   observe({
+    # Only a letter this index has a PDF for, at a page it has; anything
+    # else the browser sends is ignored.
     o <- input$open_letter
-    req(o$id)
-    open(list(id = o$id, page = as.integer(o$page %||% 1)))
+    id <- clean_query(o$id, max = 20)
+    r <- IDX$letters[IDX$letters$id == id & !is.na(IDX$letters$filename), , drop = FALSE]
+    req(nrow(r) == 1)
+    page <- suppressWarnings(as.integer(unlist(o$page))[1])
+    n <- suppressWarnings(as.integer(r$pages))
+    if (is.na(page) || page < 1 || (!is.na(n) && page > n)) page <- 1L
+    open(list(id = id, page = page))
   }) |> bindEvent(input$open_letter)
   observe(open(NULL)) |> bindEvent(input$close_viewer)
   output$viewer <- renderUI({
@@ -326,24 +382,28 @@ server <- function(input, output, session) {
     footer = modalButton("Close")))
   observe(show_status()) |> bindEvent(input$status_link)
   observe(show_status()) |> bindEvent(input$show_status)
-  observe({ ready_now(kb_readiness(CFG)); removeModal(); show_status() }) |> bindEvent(input$readiness_recheck)
+  observe({ ready_now(readiness_now(force = TRUE)); removeModal(); show_status() }) |> bindEvent(input$readiness_recheck)
 
   output$llm_badge <- renderUI({
     llm <- llm_active()
     if (is.null(llm)) return(NULL)
-    span(class = "llm-badge", title = "Written answers are on", paste("Answers:", llm_label(llm)))
+    span(class = "llm-badge", title = paste("Written answers by", llm_label(llm)), "Written answers on")
   })
 
-  observe(showModal(modalDialog(title = "Answer settings", answer_settings_ui(llm_state()), easyClose = TRUE,
-    footer = tagList(modalButton("Cancel"), actionButton("llm_save", "Save", class = "btn-primary")))) ) |>
-    bindEvent(input$settings_link)
+  observe({
+    output$llm_check <- renderUI(NULL)
+    showModal(modalDialog(title = "Answer settings", answer_settings_ui(llm_state()), easyClose = TRUE,
+      footer = tagList(modalButton("Cancel"), actionButton("llm_save", "Save", class = "btn-primary"))))
+  }) |> bindEvent(input$settings_link)
 
-  # Suggest the provider's usual model when the provider changes.
+  # A new provider gets its usual model and an empty key field: a key typed
+  # for one provider must never be sent to another.
   observe({
     prov <- input$llm_provider
     req(prov)
-    if (!nzchar(input$llm_model %||% "") || (input$llm_model %in% LLM_DEFAULT_MODEL))
-      updateTextInput(session, "llm_model", value = LLM_DEFAULT_MODEL[[prov]])
+    updateTextInput(session, "llm_model", value = LLM_DEFAULT_MODEL[[prov]])
+    updateTextInput(session, "llm_key", value = "")
+    output$llm_check <- renderUI(NULL)
   }) |> bindEvent(input$llm_provider, ignoreInit = TRUE)
 
   observe({
@@ -363,6 +423,8 @@ server <- function(input, output, session) {
         return()
       }
       llm_state(list(mode = "own", own = own))
+      # The key now lives in this session on the server; drop the browser's copy.
+      session$sendCustomMessage("forget_key", TRUE)
     } else {
       llm_state(list(mode = mode, own = st$own))
     }

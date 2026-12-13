@@ -30,7 +30,10 @@ kb_load_dotenv <- function(path = file.path(kb_root(), ".env")) {
     eq <- regexpr("=", line, fixed = TRUE)
     if (eq < 1) next
     key <- trimws(substr(line, 1, eq - 1))
-    val <- sub("^'(.*)'$", "\\1", sub('^"(.*)"$', "\\1", trimws(substr(line, eq + 1, nchar(line)))))
+    raw <- trimws(substr(line, eq + 1, nchar(line)))
+    # A quoted value is taken as written; an unquoted one ends at " #", so
+    # .env.example's inline notes do not become values.
+    val <- if (grepl("^([\"']).*\\1$", raw)) substr(raw, 2, nchar(raw) - 1) else trimws(sub("(^|\\s+)#.*$", "", raw))
     if (nzchar(key) && !nzchar(Sys.getenv(key))) {
       args <- list(val); names(args) <- key
       do.call(Sys.setenv, args)
@@ -68,9 +71,8 @@ kb_config <- function() {
     # ollama | openai | anthropic | google | azure (see LLM_PROVIDERS below).
     # No model set means no server model; readers may still bring their own.
     chat_provider = env_chr("KB_CHAT_PROVIDER", "ollama"),
-    chat_model = env_chr("KB_CHAT_MODEL",
-                         if (identical(env_chr("KB_CHAT_PROVIDER", "ollama"), "ollama")) ""
-                         else "gpt-4"),
+    # Empty means the server's model is off, whatever the provider.
+    chat_model = env_chr("KB_CHAT_MODEL", ""),
 
     # --- embedding ----------------------------------------------------------
     # "ollama" (local, nothing leaves the machine) | "openai" | "azure".
@@ -123,6 +125,9 @@ server_llm <- function(cfg = kb_config()) {
 
 llm_key <- function(llm) {
   if (nzchar(llm$key %||% "")) return(llm$key)
+  # Only the server's own model may use the operator's keys. A reader who
+  # picks a provider and leaves the key blank must not run on them.
+  if (!identical(llm$source %||% "server", "server")) return("")
   var <- LLM_KEY_VAR[[llm$provider]] %||% ""
   k <- if (nzchar(var)) Sys.getenv(var) else ""
   if (!nzchar(k) && identical(llm$provider, "google")) k <- Sys.getenv("GOOGLE_API_KEY")
@@ -180,8 +185,9 @@ kb_chat_text <- function(reply)
 #' here; a wrong key shows as an error on the first answer. Returns
 #' list(ok, detail).
 kb_chat_status <- function(cfg = kb_config(), llm = server_llm(cfg)) {
+  reader <- !identical(llm$source %||% "server", "server")
   if (!nzchar(llm$model %||% ""))
-    return(list(ok = FALSE, detail = "off: no model is set (KB_CHAT_MODEL)"))
+    return(list(ok = FALSE, detail = if (reader) "Enter the name of a model." else "off: no model is set (KB_CHAT_MODEL)"))
   if (identical(llm$provider, "ollama")) {
     tags <- tryCatch(
       httr2::request(paste0(sub("/+$", "", cfg$ollama_base_url), "/api/tags")) |>
@@ -192,16 +198,26 @@ kb_chat_status <- function(cfg = kb_config(), llm = server_llm(cfg)) {
     have <- vapply(tags$models, function(m) m$name %||% "", "")
     want <- llm$model
     if (!want %in% have && !paste0(want, ":latest") %in% have)
-      return(list(ok = FALSE, detail = sprintf("model %s is not pulled (ollama pull %s)", want, want)))
+      return(list(ok = FALSE, detail = if (reader) sprintf("This server has no model called %s.", want)
+                                       else sprintf("model %s is not pulled (ollama pull %s)", want, want)))
+    # An embedding model is pulled too, but cannot write.
+    caps <- tryCatch(
+      httr2::request(paste0(sub("/+$", "", cfg$ollama_base_url), "/api/show")) |>
+        httr2::req_body_json(list(model = want)) |> httr2::req_timeout(3) |>
+        httr2::req_perform() |> httr2::resp_body_json(),
+      error = function(e) NULL)$capabilities
+    if (length(caps) && !"completion" %in% unlist(caps))
+      return(list(ok = FALSE, detail = sprintf("%s cannot write answers (it is an embedding model).", want)))
     return(list(ok = TRUE, detail = sprintf("%s (local)", llm_label(llm))))
   }
   if (!llm$provider %in% LLM_PROVIDERS)
     return(list(ok = FALSE, detail = paste("unknown provider", llm$provider)))
   if (!nzchar(llm_key(llm)))
-    return(list(ok = FALSE, detail = sprintf("%s needs an API key (%s)", llm_label(llm),
-                                             LLM_KEY_VAR[[llm$provider]])))
+    return(list(ok = FALSE, detail = if (reader) sprintf("Enter your %s API key.", sub(",.*", "", llm_label(llm)))
+                                     else sprintf("%s needs an API key (%s)", llm_label(llm), LLM_KEY_VAR[[llm$provider]])))
   if (identical(llm$provider, "azure") && !nzchar(llm$endpoint %||% ""))
-    return(list(ok = FALSE, detail = "Azure OpenAI needs an endpoint (AZURE_OPENAI_ENDPOINT)"))
+    return(list(ok = FALSE, detail = if (reader) "Enter your Azure OpenAI endpoint."
+                                     else "Azure OpenAI needs an endpoint (AZURE_OPENAI_ENDPOINT)"))
   list(ok = TRUE, detail = llm_label(llm))
 }
 

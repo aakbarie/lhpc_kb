@@ -168,3 +168,14 @@ test_that("an edge stated by two sources is one edge with both witnesses", {
   expect_equal(nrow(out), 1)
   expect_match(out$evidence, "title; declared: letter text, list page", fixed = TRUE)
 })
+
+test_that("replacing a Policy Letter does not replace the APL with its number", {
+  cat <- data.frame(doc_kind = "apl", policy_number = c("APL 16-012", "APL 02-003"),
+                    title = c("APL 16-012: Provider Credentialing (Supersedes PL 02-003)",
+                              "APL 02-003: Threshold Languages Superseded by APL 16-012"))
+  e <- data.frame(source = "apl:16-012", target = "apl:02-003", relationship_type = "supersedes",
+                  evidence = "title", stringsAsFactors = FALSE)
+  expect_equal(nrow(suppressMessages(check_supersession_series(e, cat))), 0)
+  cat$title[1] <- "APL 16-012: Provider Credentialing (Supersedes APL 02-003)"
+  expect_equal(nrow(suppressMessages(check_supersession_series(e, cat))), 1)
+})

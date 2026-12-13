@@ -59,6 +59,65 @@ test_that("a hosted provider without a key is reported, not called", {
   expect_false(kb_chat_status(cfg, list(provider = "azure", model = "dep", key = "k", endpoint = ""))$ok)
 })
 
+test_that("whatever the browser sends becomes one safe question string", {
+  expect_equal(clean_query(c("doula services", "second")), "doula services")   # ?q=a&q=b
+  expect_equal(clean_query(list(value = "x")), "x")
+  expect_equal(clean_query(NULL), "")
+  expect_equal(clean_query(NA), "")
+  expect_equal(clean_query(rawToChar(as.raw(c(0x64, 0x6f, 0xff, 0x75)))), "dou")   # invalid UTF-8 dropped
+  expect_equal(clean_query("a\tb\nc"), "a b c")
+  expect_equal(nchar(clean_query(strrep("x", 5000))), 500)
+})
+
+test_that("looser letter numbers are read when the letter exists", {
+  known <- c("APL 22-006", "APL 23-032")
+  expect_equal(loose_ids("APL 22-6", known), "APL 22-006")
+  expect_equal(loose_ids("23032", known), "APL 23-032")
+  expect_equal(loose_ids("2023-032", known), "APL 23-032")
+  expect_length(loose_ids("Sacramento 95814", known), 0)     # a ZIP code is not a letter
+  expect_true(just_number("23-032")); expect_true(just_number("APL 23032?"))
+  expect_false(just_number("23-032 doula"))
+})
+
+test_that("a passage that crosses a page break is cut at DHCS's running header", {
+  seg <- page_segments("end of fourteen. ALL PLAN LETTER 22-008\nPage 15 start of fifteen.", 14L)
+  expect_equal(seg$page, c(14L, 15L))
+  expect_match(seg$text[2], "start of fifteen")
+  expect_equal(page_segments("no header here", 3L)$page, 3L)
+})
+
+test_that("a quote joins only sentences that stand next to each other", {
+  s <- split_sentences("Hospice care services include, but are not limited to, the following: 1) Nursing. 2) Physical, occupational, or speech-language pathology services.")
+  pos <- attr(s, "pos")
+  expect_false(all(diff(pos) == 1))     # the short item between them was dropped, so they are not neighbours
+})
+
+test_that("a status claim from the catalog needs no page; a page must be a passage's", {
+  p <- data.frame(id = "APL 21-012", page = 7L, superseded_by = "APL 23-032")
+  v <- verify_citations("It was replaced by APL 23-032. See (APL 21-012, page 7).", p)
+  expect_true(all(v$ok))
+  expect_false(verify_citations("(APL 23-032, page 1)", p)$ok)
+})
+
+test_that("a reader's own model never runs on the server's key", {
+  old <- Sys.getenv("OPENAI_API_KEY"); Sys.setenv(OPENAI_API_KEY = "sk-server-key")
+  on.exit(if (nzchar(old)) Sys.setenv(OPENAI_API_KEY = old) else Sys.unsetenv("OPENAI_API_KEY"))
+  expect_equal(llm_key(list(provider = "openai", key = "", source = "reader")), "")
+  expect_equal(llm_key(list(provider = "openai", key = "", source = "server")), "sk-server-key")
+  st <- kb_chat_status(kb_config(), list(provider = "openai", model = "gpt-4.1-mini", key = "", source = "reader"))
+  expect_false(st$ok); expect_match(st$detail, "Enter your")
+})
+
+test_that(".env values lose inline comments unless quoted", {
+  f <- tempfile(); on.exit(unlink(f))
+  writeLines(c("KB_T1=   # empty, a note", "KB_T2=\"a # b\"", "KB_T3=val#hash", "KB_T4=plain value  # note"), f)
+  for (v in paste0("KB_T", 1:4)) Sys.unsetenv(v)
+  kb_load_dotenv(f)
+  expect_equal(Sys.getenv("KB_T1"), ""); expect_equal(Sys.getenv("KB_T2"), "a # b")
+  expect_equal(Sys.getenv("KB_T3"), "val#hash"); expect_equal(Sys.getenv("KB_T4"), "plain value")
+  for (v in paste0("KB_T", 1:4)) Sys.unsetenv(v)
+})
+
 # --- on the built index ---------------------------------------------------------
 
 idx_or_skip <- function() {
@@ -99,4 +158,29 @@ test_that("a renamed program is found under its new name", {
   r <- search_letters("What are In Lieu of Services called now, and which letter sets their requirements?", idx)
   expect_true("APL 21-017" %in% head(r$letters$id, 3))
   expect_match(paste(r$statement, collapse = " "), "Community Supports")
+})
+
+test_that("a retired letter is not called current", {
+  idx <- idx_or_skip()
+  expect_equal(idx$letters$status[idx$letters$id == "APL 18-013"], "retired")
+  r <- search_letters("Is APL 18-013 still in effect?", idx)
+  expect_match(r$statement[1], "no longer in effect: DHCS lists it as retired")
+})
+
+test_that("a question about a date is answered for that date", {
+  idx <- idx_or_skip()
+  expect_match(search_letters("Was APL 23-032 in effect in 2020?", idx)$statement[1], "was not in effect in 2020: it was issued")
+  expect_match(search_letters("Was APL 17-014 in effect in 2018?", idx)$statement[1], "was in effect in 2018")
+})
+
+test_that("each replacement is given its own date", {
+  idx <- idx_or_skip()
+  st <- search_letters("Is APL 07-014 still in effect?", idx)$statement[1]
+  expect_match(st, "APL 13-004 on February 12, 2013 and APL 13-014 on October 28, 2013")
+})
+
+test_that("a quote is cited at the page it is on", {
+  idx <- idx_or_skip()
+  e <- search_letters("Is APL 22-008 still in effect?", idx)$excerpt
+  expect_equal(e$page, 15L)
 })

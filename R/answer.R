@@ -22,8 +22,9 @@ ANSWER_PROMPT <- paste(
   "to Medi-Cal managed care plans, for plan staff and providers.",
   "Answer ONLY from the passages you are given. If they do not answer the question, say so in one sentence",
   "and do not guess.",
-  "Cite each statement as (APL 23-032, page 4), using only the letters and pages in the passages.",
-  "If a passage comes from a letter marked superseded, say which letter replaced it.",
+  "Cite each statement from a passage as (APL 23-032, page 4), using only the letters and pages in the passages.",
+  "Whether a letter is still in effect comes from the catalog facts, not from any page: state those facts",
+  "with the citation (DHCS catalog), never with a page number.",
   "If passages disagree, give both and cite both.",
   "Be brief: three to six sentences. The reader is between appointments.")
 
@@ -32,13 +33,22 @@ ANSWER_PROMPT <- paste(
 answer_prompt <- function(res, max_passages = 6, max_chars = 1600) {
   p <- utils::head(res$passages, max_passages)
   if (is.null(p) || !nrow(p)) return(NULL)
-  blocks <- vapply(seq_len(nrow(p)), function(i) {
-    status <- if (identical(p$status[i], "superseded"))
-      sprintf("superseded by %s", p$superseded_by[i]) else "current"
-    sprintf("[%s, page %s | %s | issued %s | %s]\n%s", p$id[i], p$page[i], p$title[i], p$issued[i],
-            status, substr(gsub("[[:space:]]+", " ", p$text[i]), 1, max_chars))
+  blocks <- vapply(seq_len(nrow(p)), function(i)
+    sprintf("[%s, page %s | %s | issued %s]\n%s", p$id[i], p$page[i], p$title[i], p$issued[i],
+            substr(gsub("[[:space:]]+", " ", p$text[i]), 1, max_chars)), "")
+  # Status is a fact about the letter, kept apart from the page text so the
+  # model does not cite a page for it.
+  ids <- unique(p$id)
+  facts <- vapply(ids, function(id) {
+    r <- p[p$id == id, , drop = FALSE][1, ]
+    switch(r$status %||% "unknown",
+      superseded = sprintf("- %s was superseded by %s.", id, r$superseded_by),
+      retired = sprintf("- %s is retired: DHCS withdrew it without naming a replacement.", id),
+      current = sprintf("- %s is current.", id),
+      sprintf("- Whether %s is current is not known here.", id))
   }, "")
-  paste0("Question: ", res$question, "\n\nPassages:\n\n", paste(blocks, collapse = "\n\n"))
+  paste0("Question: ", res$question, "\n\nCatalog facts:\n", paste(facts, collapse = "\n"),
+         "\n\nPassages:\n\n", paste(blocks, collapse = "\n\n"))
 }
 
 #' Which citations in the answer match a passage search returned.
@@ -49,9 +59,13 @@ verify_citations <- function(text, passages) {
   id <- paste("APL", sub("(?i).*?(\\d{2}-\\d{3}).*", "\\1", hits, perl = TRUE))
   page <- suppressWarnings(as.integer(ifelse(grepl("(?i)(page|p\\.)\\s*\\d+", hits, perl = TRUE),
                                              sub("(?i).*(?:page|pages|p\\.)\\s*(\\d+).*", "\\1", hits, perl = TRUE), NA)))
+  # A letter named without a page may also be one the catalog facts name
+  # (the letter that replaced a passage's letter); a page must be a passage's.
+  facts <- unlist(strsplit(passages$superseded_by %||% character(), ",\\s*"))
   ok <- vapply(seq_along(id), function(i) {
     rows <- passages[passages$id == id[i], , drop = FALSE]
-    nrow(rows) > 0 && (is.na(page[i]) || page[i] %in% rows$page)
+    if (is.na(page[i])) nrow(rows) > 0 || id[i] %in% facts
+    else nrow(rows) > 0 && page[i] %in% rows$page
   }, logical(1))
   out <- data.frame(cite = hits, id = id, page = page, ok = ok, stringsAsFactors = FALSE)
   out[!duplicated(out$cite), , drop = FALSE]

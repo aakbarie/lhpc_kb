@@ -28,9 +28,9 @@ local({
 
 kb_data_dir <- function() dirname(kb_paths()$catalog)
 
-readiness_row <- function(id, label, status, detail, affects, fix)
+readiness_row <- function(id, label, status, detail, affects, fix, reader = NA_character_)
   data.frame(id = id, label = label, status = status, detail = detail,
-             affects = affects, fix = fix, stringsAsFactors = FALSE)
+             affects = affects, fix = fix, reader = reader, stringsAsFactors = FALSE)
 
 #' Run a query against a DuckDB file without holding it open. NULL on any
 #' failure: a store that exists but cannot be read is reported as unreadable,
@@ -73,6 +73,13 @@ kb_readiness <- function(cfg = kb_config()) {
   data_dir <- dirname(cfg$catalog)
   root <- kb_root()
   rows <- list()
+  # Paths as the operator will recognise them: relative to the project when
+  # inside it, in full when LHPC_DATA_DIR or KB_STORE points elsewhere.
+  shown <- function(path) {
+    path <- normalizePath(path, winslash = "/", mustWork = FALSE)
+    r <- paste0(normalizePath(root, winslash = "/"), "/")
+    if (startsWith(path, r)) substring(path, nchar(r) + 1) else path
+  }
 
   # --- the index --------------------------------------------------------------
   st <- duck_count(cfg$store_path, "SELECT count(*) AS n, count(DISTINCT policy_number) AS letters
@@ -82,7 +89,7 @@ kb_readiness <- function(cfg = kb_config()) {
     if (!is.null(st) && st$n[1] > 0)
       sprintf("%s passages from %s letters", format(st$n[1], big.mark = ","), st$letters[1])
     else if (file.exists(cfg$store_path)) "the index file exists but has no readable passages"
-    else "data/lhpc.ragnar.duckdb not found",
+    else paste(shown(cfg$store_path), "not found"),
     "Search has nothing to search. Questions return a notice instead of results.",
     "Rscript -e 'source(\"R/fetch.R\"); fetch_all(\"dhcs_apl\")'  then  Rscript -e 'source(\"R/ingest.R\"); ingest_all()'")
 
@@ -91,7 +98,7 @@ kb_readiness <- function(cfg = kb_config()) {
   rows$embed <- readiness_row("embed", "Embedding model",
     if (em$ok) "ok" else "missing", em$detail,
     "Search matches on words only, so questions worded differently from the letters find less.",
-    "Install Ollama (https://ollama.com), then: ollama pull nomic-embed-text")
+    sprintf("Install and start Ollama (https://ollama.com), then: ollama pull nomic-embed-text. It is expected at %s; set KB_OLLAMA_URL if it runs elsewhere.", cfg$ollama_base_url))
 
   # --- the graph ------------------------------------------------------------
   gp <- file.path(data_dir, "lhpc_graph.duckdb")
@@ -104,8 +111,9 @@ kb_readiness <- function(cfg = kb_config()) {
       sprintf("%s nodes, %s links, %s supersessions",
               format(g$nodes[1], big.mark = ","), format(g$edges[1], big.mark = ","),
               format(g$sup[1], big.mark = ","))
-    else "data/lhpc_graph.duckdb not found",
-    "Results cannot say which letter replaced which, and ranking loses the citation graph.",
+    else if (file.exists(gp)) paste(shown(gp), "exists but cannot be read; rebuild it")
+    else paste(shown(gp), "not found"),
+    "Letters are shown without status: nothing can say which letter replaced which, or whether one is current.",
     "Rscript -e 'source(\"R/graph.R\"); build_graph()'  (needs the index)")
 
   # --- the PDFs -------------------------------------------------------------
@@ -115,7 +123,7 @@ kb_readiness <- function(cfg = kb_config()) {
   rows$pdfs <- readiness_row("pdfs", "Letter PDFs",
     if (length(pdfs)) "ok" else "missing",
     if (length(pdfs)) sprintf("%s PDFs", format(length(pdfs), big.mark = ","))
-    else "data/pdf/dhcs_apl/ is empty",
+    else paste0(shown(file.path(cfg$pdf_dir, "dhcs_apl")), "/ is empty"),
     "Results cannot open the letter at the cited page.",
     "Rscript -e 'source(\"R/fetch.R\"); fetch_all(\"dhcs_apl\")'")
 
@@ -131,18 +139,28 @@ kb_readiness <- function(cfg = kb_config()) {
       if (!nrow(lacking)) sprintf("every letter DHCS lists is here (%d)", sum(have))
       else {
         top <- lacking[order(lacking$date_published, lacking$policy_number, decreasing = TRUE), ][1, ]
-        sprintf("%d letter%s DHCS has issued %s not indexed yet; the newest is %s, issued %s",
+        sprintf("%d letter%s DHCS has issued %s not in the Internet Archive yet, so fetching cannot get %s; the newest is %s, issued %s",
                 nrow(lacking), if (nrow(lacking) == 1) "" else "s", if (nrow(lacking) == 1) "is" else "are",
-                top$policy_number, format(as.Date(top$date_published), "%b %d, %Y"))
+                if (nrow(lacking) == 1) "it" else "them",
+                top$policy_number, sub(" 0", " ", format(as.Date(top$date_published), "%b %d, %Y")))
       },
       "Search cannot draw on these letters. A letter they replace still shows as superseded, by name.",
-      "Save the PDFs from DHCS into data/inbox/, then fetch_all(\"dhcs_apl\") and ingest_all(). python3 scripts/refresh_apl_manifest.py lists the links.")
+      sprintf("Save the PDFs from DHCS into %s/, then fetch_all(\"dhcs_apl\") and ingest_all(). python3 scripts/refresh_apl_manifest.py lists the links.",
+              shown(Sys.getenv("KB_APL_INBOX", file.path(data_dir, "inbox")))),
+      reader = if (nrow(lacking)) {
+        top <- lacking[order(lacking$date_published, lacking$policy_number, decreasing = TRUE), ][1, ]
+        sprintf("%d of DHCS's newest letters cannot be searched here yet; the newest is %s, issued %s. Where one replaces a letter shown here, the result says so and links to it on the DHCS site.",
+                nrow(lacking), top$policy_number, sub(" 0", " ", format(as.Date(top$date_published), "%b %d, %Y")))
+      } else NA_character_)
   }
 
   # --- the language model (optional) ----------------------------------------
+  # Optional when no model is named; missing when one is named but cannot
+  # be used (no key, not pulled), since the operator meant it to work.
   chat <- kb_chat_status(cfg)
-  rows$llm <- readiness_row("llm", "Language model (optional)",
-    if (chat$ok) "ok" else "optional", chat$detail,
+  named <- nzchar(cfg$chat_model)
+  rows$llm <- readiness_row("llm", if (named && !chat$ok) "Language model" else "Language model (optional)",
+    if (chat$ok) "ok" else if (named) "missing" else "optional", chat$detail,
     paste("Search works without it. With it, the app can write a short answer that cites the letters search found.",
           if (own_model_allowed()) "Readers can also bring their own model and key in Answer settings." else ""),
     "In .env set KB_CHAT_PROVIDER (ollama, openai, anthropic, google or azure), KB_CHAT_MODEL and the provider's key")
@@ -177,7 +195,9 @@ readiness_report <- function(r, app = "search") {
 #' a notice: everything works, but the newest guidance cannot be searched,
 #' and a reader should know that. NULL when neither applies.
 readiness_banner <- function(r) {
-  miss <- r[r$status == "missing", ]
+  # The language model is not part of search: a broken one shows in the
+  # Status panel and the console, not as a reduced-mode banner to readers.
+  miss <- r[r$status == "missing" & r$id != "llm", ]
   behind <- r[r$status == "behind", ]
   if (nrow(miss)) return(shiny::div(
     class = "alert alert-warning py-2 px-3 mb-3 d-flex justify-content-between gap-3 small", role = "status",
@@ -185,7 +205,7 @@ readiness_banner <- function(r) {
     shiny::actionLink("show_status", "Details")))
   if (nrow(behind)) return(shiny::div(
     class = "alert alert-light border py-2 px-3 mb-3 d-flex justify-content-between gap-3 small", role = "status",
-    shiny::div(shiny::strong("Not yet searchable. "), paste0(behind$detail[1], ".")),
+    shiny::div(shiny::strong("Newest letters. "), if (is.na(behind$reader[1])) paste0(behind$detail[1], ".") else behind$reader[1]),
     shiny::actionLink("show_status", "Details")))
   NULL
 }
