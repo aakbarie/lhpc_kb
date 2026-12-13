@@ -1,9 +1,17 @@
+# R / RStudio
 .Rproj.user
 .Rhistory
 .RData
 .Ruserdata
-data/
+
+# macOS
+.DS_Store
+
+# Secrets: copy .env.example to .env
 .env
-data/nist/
-data/ledger.duckdb
+
+# Everything built locally. Nothing here is committed; see docs/USER_GUIDE.md
+# chapter 5 for how each piece is built.
+data/
 analytics/data/
+*.part

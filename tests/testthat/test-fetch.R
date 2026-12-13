@@ -99,3 +99,30 @@ test_that("readily slugs derive from the organisation name", {
   expect_false(grepl("[^a-z0-9-]", readily_slugs(list(plan_id = "y",
                      name = "L.A. Care Health Plan"))[1]))
 })
+
+# --- archive fetcher (DHCS APLs from the Internet Archive) -------------------
+
+test_that("the committed APL archive manifest loads into catalog rows", {
+  reg <- kb_registry()
+  expect_equal(reg$dhcs_apl$fetcher, "archive")
+  cat <- archive_catalog(reg$dhcs_apl)
+  expect_gt(nrow(cat), 400)
+  expect_true(all(grepl("^APL [0-9]{2}-[0-9]{3}$", cat$policy_number)))
+  expect_false(anyDuplicated(cat$filename) > 0)
+  # Every row is pinned and points at an id_ snapshot, never at dhcs.ca.gov.
+  expect_true(all(grepl("^https://web\\.archive\\.org/web/[0-9]+id_/", cat$.archive_url)))
+  expect_true(all(nchar(cat$.sha256) == 64))
+  # Supersession lives in the titles (R/graph.R reads it there).
+  expect_gt(sum(grepl("Supersedes APL", cat$title, ignore.case = TRUE)), 50)
+})
+
+test_that("a truncated capture is not a whole PDF", {
+  whole <- tempfile(fileext = ".pdf"); cut <- tempfile(fileext = ".pdf")
+  body <- c(charToRaw("%PDF-1.7\n"), as.raw(sample(0:255, 4000, TRUE)))
+  writeBin(c(body, charToRaw("\n%%EOF\n")), whole)
+  writeBin(body, cut)                       # stops before the trailer
+  expect_true(pdf_whole(whole))
+  expect_false(pdf_whole(cut))
+  writeBin(charToRaw("<html>Incapsula incident</html>"), cut)
+  expect_false(pdf_whole(cut))
+})

@@ -13,7 +13,7 @@ local({
   while (!file.exists(file.path(d, "plans", "registry.yml")) && dirname(d) != d)
     d <- dirname(d)
   for (f in c("fetch_common.R", "registry.R", "fetch_readily.R", "fetch_powerdms.R",
-              "fetch_site.R", "fetch_manifest.R"))
+              "fetch_site.R", "fetch_manifest.R", "fetch_archive.R"))
     source(file.path(d, "R", f))
 })
 
@@ -57,6 +57,7 @@ fetch_all <- function(plan_ids = NULL, limit = NULL, refresh = FALSE) {
       powerdms = powerdms_fetch(plan, limit, refresh),
       site     = site_fetch(plan, limit, refresh),
       manifest = manifest_fetch(plan, limit, refresh),
+      archive  = archive_fetch(plan, limit, refresh),
       stop("no fetcher: ", plan$fetcher)   # kb_fetchable should prevent this
     )
   })
