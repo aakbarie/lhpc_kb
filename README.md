@@ -16,7 +16,8 @@ things in the minute it has:
   question about APL 21-012 should be told that APL 23-032 replaced it, and
   see 23-032 first.
 - **DHCS's own words**, with the page, so the answer can be checked and
-  quoted.
+  quoted. A letter opens beside the results as DHCS publishes it, loaded
+  from the DHCS website at the cited page.
 - **Nothing made up.** Search never generates text. Turning on a written
   answer is the reader's choice, and every citation in one is checked
   against the passages.
@@ -204,8 +205,11 @@ letter, and a letter number that does not exist is said not to exist.
 
 The letters are public documents from the
 [California Department of Health Care Services](https://www.dhcs.ca.gov/formsandpubs/Pages/AllPlanLetters.aspx),
-fetched from the Internet Archive's copies. 28 letters DHCS lists have not
-been archived yet; the Status panel names them, and they can be added by
+fetched from the Internet Archive's copies to build the index. Readers see
+DHCS's own copy: a letter opens from dhcs.ca.gov, so a server needs the PDFs
+only to build or refresh the index (`KB_VIEWER=local` serves its own copies
+instead, for a network that cannot reach DHCS). 28 letters DHCS lists have
+not been archived yet; the Status panel names them, and they can be added by
 saving the PDFs into `data/inbox/`.
 
 APL Search is a reading aid, not legal or compliance advice. The letters

@@ -47,6 +47,12 @@ kb_config <- function() {
   paths <- kb_paths()
   list(
     pdf_dir    = paths$pdf,
+    # Where a letter opens when a reader selects it. "dhcs": DHCS's own copy,
+    # framed beside the results, so a reader always sees the letter as DHCS
+    # publishes it and the server need not keep the PDFs once the index is
+    # built. "local": the copy in pdf_dir, for a server that cannot reach
+    # dhcs.ca.gov or a browser that will not frame it.
+    viewer     = env_chr("KB_VIEWER", "dhcs"),
     catalog    = paths$catalog,
     store_path = env_chr("KB_STORE", file.path(dirname(paths$catalog),
                                                "lhpc.ragnar.duckdb")),

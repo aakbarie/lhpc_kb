@@ -68,6 +68,12 @@ idle <- function(timeout = 120, settle = 0.8) {
   }
 }
 
+# A letter loads from DHCS: wait for its frame (up to 30 s), then for the
+# PDF viewer to draw the page.
+wait_letter <- function() {
+  for (i in 1:60) { if (isTRUE(js("!!document.querySelector('.viewer-card.loaded')"))) break; Sys.sleep(0.5) }
+  Sys.sleep(2.5)
+}
 go <- function(url) { b$Page$navigate(url); Sys.sleep(1.5); idle() }
 search <- function(base, q) go(paste0(base, "?q=", utils::URLencode(q, reserved = TRUE)))
 
@@ -143,7 +149,7 @@ shot("fig-3-1-status-answer", list(
 # The README's opening figure: the same answer with its letter open beside
 # it, and no callouts.
 click(".excerpt a.apl-open")
-Sys.sleep(3)
+wait_letter()
 shot("hero")
 click(".viewer-card .btn-close")
 
@@ -154,10 +160,10 @@ shot("fig-3-2-content-answer", list(
   list(sel = ".snippet", n = 3, side = "left")))
 
 click(".excerpt a.apl-open")
-Sys.sleep(3)
+wait_letter()
 shot("fig-3-3-viewer", list(
   list(sel = ".viewer-title", n = 1, side = "left"),
-  list(sel = ".viewer-actions", n = 2, side = "bottom"),
+  list(sel = ".viewer-actions a", n = 2, side = "top"),
   list(sel = ".viewer-frame", n = 3, side = "inside")))
 click(".viewer-card .btn-close")
 

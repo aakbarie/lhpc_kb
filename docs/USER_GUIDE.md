@@ -159,8 +159,11 @@ sentence, not always the answer: open the page to read it in place.
 ### 3.4 Opening a letter
 
 Select any letter number, citation or page number. The letter opens beside
-the results at that page (Figure 3-3). Select another page number to move
-within it, or another letter to switch.
+the results at that page (Figure 3-3). It is DHCS's own copy, loaded from the
+DHCS website, so it takes a few seconds and is always the letter as DHCS
+publishes it. Select another page number to move within it, or another
+letter to switch. If DHCS asks you to confirm you are a person, do it in the
+frame, or select **Open on DHCS**.
 
 ![Figure 3-3. A letter open beside the results](images/fig-3-3-viewer.png)
 
@@ -169,8 +172,8 @@ within it, or another letter to switch.
 | | |
 | --- | --- |
 | ❶ | The letter and its title |
-| ❷ | **New tab** opens the same page in a browser tab. **DHCS original** opens the letter on the DHCS website |
-| ❸ | The letter, at the cited page |
+| ❷ | **Open on DHCS** opens the same page on the DHCS website, in a new tab |
+| ❸ | The letter, from the DHCS website, at the cited page |
 
 To close the letter, select **×** or press **Esc**. To open a letter in a
 new tab directly, hold **Ctrl** (Windows) or **⌘** (Mac) as you select it.
@@ -295,7 +298,7 @@ Select **Status** to see each component and what its absence costs.
 | Embedding model | Search by meaning | Ollama with `nomic-embed-text` |
 | Second embedding model (optional) | Ranking the right letter first more often | `ollama pull embeddinggemma-2:270m-nvfp4-text`; `ingest_all()` builds and updates it |
 | Letter graph | Current, superseded and retired status; replacements | `build_graph()` |
-| Letter PDFs | Opening letters | `fetch_all("dhcs_apl")` |
+| Letter PDFs | Building and refreshing the index (letters open from the DHCS site) | `fetch_all("dhcs_apl")` |
 | Newest letters | Searching the newest guidance | see 5.2 |
 | Language model | Written answers (optional) | `.env` settings |
 
@@ -365,6 +368,7 @@ Settings are read from `.env` in the project folder. Copy `.env.example` to
 | `KB_PLAN_IN_CONTEXT` | `1` | Prefix each passage with its letter's number and title before embedding |
 | `KB_STORE` | `data/lhpc.ragnar.duckdb` | The index file, if kept elsewhere |
 | `KB_APL_MIRROR` | | A local folder of letter PDFs to copy instead of downloading |
+| `KB_VIEWER` | `dhcs` | Where a letter opens: `dhcs`, DHCS's own copy; `local`, the copy in the data folder, for a server or network that cannot reach dhcs.ca.gov |
 | `KB_APL_INBOX` | `data/inbox` | Where to save letters downloaded by hand |
 | `LHPC_DATA_DIR` | `data` | Where the index, graph and PDFs are kept |
 

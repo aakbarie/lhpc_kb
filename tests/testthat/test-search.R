@@ -186,6 +186,17 @@ test_that("names the letters never use are found, and only names", {
   expect_length(unknown_names("anything at all", list(words = character())), 0)           # no word list: no claim
 })
 
+test_that("a letter opens only from dhcs.ca.gov, over https", {
+  expect_equal(dhcs_url("http://www.dhcs.ca.gov/formsandpubs/Documents/MMCDAPLsandPolicyLetters/APL2005/MMCDAPL05005.pdf"),
+               "https://www.dhcs.ca.gov/formsandpubs/Documents/MMCDAPLsandPolicyLetters/APL2005/MMCDAPL05005.pdf")
+  expect_equal(dhcs_url("https://dhcs.ca.gov/file/apl-20-011-eo-revision-pdf/"), "https://dhcs.ca.gov/file/apl-20-011-eo-revision-pdf/")
+  expect_null(dhcs_url("https://www.dhcs.ca.gov.example.com/APL.pdf"))
+  expect_null(dhcs_url("https://web.archive.org/web/2024/https://www.dhcs.ca.gov/x.pdf"))
+  expect_null(dhcs_url("javascript:alert(1)"))
+  expect_null(dhcs_url(NA_character_))
+  expect_null(dhcs_url(""))
+})
+
 test_that("a flattened table is not quoted as a sentence", {
   expect_true(tableish(paste("Timely Access Standards 15 Provider Type Appointment Type Timely Access Standard 16",
     "PCP/Specialist Urgent Care appointment, no 48 hours Prior Authorization PCP/Specialist Urgent Care appointment,",

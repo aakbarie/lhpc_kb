@@ -117,6 +117,17 @@ clean_title <- function(t) {
   sub("[,;:]$", "", t)
 }
 
+#' The letter's own address on dhcs.ca.gov, over https (a few old catalog
+#' entries say http, which a page served over https may not frame). Only a
+#' dhcs.ca.gov address is used: the catalog is trusted, but the viewer frames
+#' whatever this returns.
+dhcs_url <- function(u) {
+  if (length(u) != 1 || is.na(u) || !nzchar(u)) return(NULL)
+  u <- sub("^http://", "https://", u)
+  if (!grepl("^https://(www\\.)?dhcs\\.ca\\.gov/", u)) return(NULL)
+  u
+}
+
 graph_path <- function(cfg) file.path(dirname(cfg$catalog), "lhpc_graph.duckdb")
 
 #' Load (or reuse) the search index. Reloads when the store or graph file

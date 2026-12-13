@@ -20,8 +20,11 @@ for (f in c("search.R", "readiness.R", "answer.R")) source(file.path(ROOT, "R", 
 
 CFG <- kb_config()
 PDF_DIR <- file.path(CFG$pdf_dir, "dhcs_apl")
-dir.create(PDF_DIR, recursive = TRUE, showWarnings = FALSE)
-addResourcePath("letters", PDF_DIR)
+LOCAL_VIEWER <- identical(CFG$viewer, "local")
+if (LOCAL_VIEWER) {
+  dir.create(PDF_DIR, recursive = TRUE, showWarnings = FALSE)
+  addResourcePath("letters", PDF_DIR)
+}
 
 READY <- kb_readiness(CFG)
 readiness_report(READY)
@@ -70,15 +73,27 @@ EXAMPLES <- c(
 
 # --- small builders ------------------------------------------------------------
 
-letter_url <- function(filename, page = 1) {
-  if (is.na(filename) || !nzchar(filename)) return(NULL)
-  sprintf("letters/%s#page=%d", utils::URLencode(filename, reserved = TRUE), as.integer(page %||% 1))
+#' Where a letter opens, at a page: DHCS's copy, or with KB_VIEWER=local the
+#' one this server keeps. A PDF viewer reads the page from the fragment, which
+#' never reaches DHCS.
+letter_url <- function(r, page = 1) {
+  if (is.null(r) || !nrow(r)) return(NULL)
+  pg <- as.integer(page %||% 1)
+  if (LOCAL_VIEWER) {
+    f <- r$filename[1]
+    if (is.na(f) || !nzchar(f) || !file.exists(file.path(PDF_DIR, f))) return(NULL)
+    return(sprintf("letters/%s#page=%d", utils::URLencode(f, reserved = TRUE), pg))
+  }
+  u <- dhcs_url(r$source_url[1])
+  if (is.null(u)) NULL else sprintf("%s#page=%d", u, pg)
 }
 
+letter_row <- function(id) IDX$letters[IDX$letters$id %in% id, , drop = FALSE]
+
 #' A link that opens a letter in the viewer. It is also a real link to the
-#' PDF, so a middle-click or a blocked script still gets the reader there.
-open_link <- function(id, page, label, filename) {
-  href <- letter_url(filename, page)
+#' letter, so a middle-click or a blocked script still gets the reader there.
+open_link <- function(id, page, label, r = letter_row(id)) {
+  href <- letter_url(r, page)
   if (is.null(href)) return(span(label))
   tags$a(href = href, target = "_blank", class = "apl-open", `data-id` = id,
          `data-page` = as.integer(page %||% 1), label)
@@ -108,7 +123,7 @@ linkify <- function(text, res) {
     if (!nrow(r) || !isTRUE(r$in_index)) next
     pg <- res$letters$page[match(id, res$letters$id)]
     if (is.null(pg) || is.na(pg)) pg <- 1
-    a <- as.character(open_link(id, pg, id, r$filename))
+    a <- as.character(open_link(id, pg, id, r))
     esc <- gsub(id, a, esc, fixed = TRUE)
   }
   HTML(esc)
@@ -119,7 +134,7 @@ letter_item <- function(r, res, i) {
   pages <- pages[!is.na(pages)]
   tags$li(class = "result",
     div(class = "result-head",
-      if (isTRUE(r$in_index)) open_link(r$id, r$page %||% 1, r$id, r$filename) else span(class = "result-id", r$id),
+      if (isTRUE(r$in_index)) open_link(r$id, r$page %||% 1, r$id) else span(class = "result-id", r$id),
       span(class = "result-title", r$title),
       status_badge(r, res$as_of)),
     div(class = "result-meta",
@@ -132,7 +147,7 @@ letter_item <- function(r, res, i) {
       "This letter is not in the index yet. ",
       if (!is.na(r$source_url) && nzchar(r$source_url)) tags$a(href = r$source_url, target = "_blank", rel = "noopener", "Open it on the DHCS site")),
     if (length(pages)) div(class = "pages", "Pages:",
-      lapply(pages, function(pg) tagAppendAttributes(open_link(r$id, pg, pg, r$filename),
+      lapply(pages, function(pg) tagAppendAttributes(open_link(r$id, pg, pg),
                                                       `aria-label` = sprintf("%s, page %s", r$id, pg)))))
 }
 
@@ -158,7 +173,7 @@ response_ui <- function(res, ready_now, answer = NULL, llm_on = FALSE) {
       if (!is.null(res$excerpt)) tags$figure(class = "excerpt",
         tags$blockquote(HTML(res$excerpt$html)),
         tags$figcaption(open_link(res$excerpt$id, res$excerpt$page,
-                                  sprintf("%s, page %s", res$excerpt$id, res$excerpt$page), res$excerpt$filename),
+                                  sprintf("%s, page %s", res$excerpt$id, res$excerpt$page)),
           if (!is.null(res$excerpt$note)) span(class = "excerpt-note", res$excerpt$note))),
       answer_ui(answer, res, llm_on)),
     if (!is.null(L) && nrow(L)) tagList(
@@ -187,40 +202,47 @@ answer_ui <- function(answer, res, llm_on) {
       span(sprintf("Written by %s in %.1f s. Check it against the letters.", answer$model, answer$ms / 1000))))
 }
 
+#' A stylesheet or script, named with its modification time, so a browser
+#' that cached the old one fetches the new one after an update.
+asset <- function(f) sprintf("%s?v=%s", f, format(as.numeric(file.mtime(file.path(ROOT, "app", "www", f))), scientific = FALSE))
+
 close_button <- function()
   tags$button(type = "button", class = "btn-close", `aria-label` = "Close the letter")   # app.js closes it
 
 viewer_ui <- function(id, page) {
-  r <- IDX$letters[IDX$letters$id == id, , drop = FALSE]
-  if (!nrow(r) || is.na(r$filename)) return(NULL)
-  if (!file.exists(file.path(PDF_DIR, r$filename))) return(div(class = "viewer-card",
-    div(class = "viewer-head",
-      div(class = "viewer-title", strong(id), span(r$title)),
-      div(class = "viewer-actions", close_button())),
+  r <- letter_row(id)
+  if (!nrow(r)) return(NULL)
+  url <- letter_url(r, page)
+  dhcs <- dhcs_url(r$source_url)
+  head <- function(...) div(class = "viewer-head",
+    div(class = "viewer-title", tabindex = "-1", strong(id), span(r$title)),
+    div(class = "viewer-actions", ...))
+  if (is.null(url)) return(div(class = "viewer-card",
+    head(close_button()),
     div(class = "p-3",
-      p("The PDF of this letter is not on this server, though its text is indexed."),
-      if (!is.na(r$source_url) && nzchar(r$source_url))
-        tags$a(href = r$source_url, target = "_blank", rel = "noopener", "Open it on the DHCS site"))))
-  url <- letter_url(r$filename, page)
-  # A query string that changes with each open makes the frame reload, so a
-  # second page of the same letter actually jumps there.
-  # The cache-buster makes a second click on the same letter jump to the new
-  # page; navpanes=0 keeps the browser's thumbnail rail from taking a third
-  # of the frame.
-  src <- sub("#", sprintf("?v=%s#", format(as.numeric(Sys.time()) * 1000, scientific = FALSE)), url, fixed = TRUE)
-  src <- paste0(src, "&navpanes=0&view=FitH")
+      p(if (LOCAL_VIEWER) "The PDF of this letter is not on this server, though its text is indexed."
+        else "DHCS's address for this letter is not known, though its text is indexed."),
+      if (!is.null(dhcs)) tags$a(href = dhcs, target = "_blank", rel = "noopener", "Open it on the DHCS site"))))
+  # The frame is rebuilt on every open, so a second page of the same letter
+  # loads at that page; the number after v= keeps two opens of one page from
+  # looking identical. navpanes=0 keeps the browser's thumbnail rail from
+  # taking a third of the frame.
+  src <- sprintf("%s&v=%s&navpanes=0&view=FitH", url, format(round(as.numeric(Sys.time()) * 1000), scientific = FALSE))
   div(class = "viewer-card",
-    div(class = "viewer-head",
-      div(class = "viewer-title", tabindex = "-1", strong(id), span(r$title)),
-      div(class = "viewer-actions",
-        status_badge(transform(r, superseded_by = paste(IDX$superseded_by[[id]] %||% character(), collapse = ", "))),
-        span(class = "viewer-page", paste("Page", page)),
-        tags$a(href = url, target = "_blank", rel = "noopener", "New tab"),
-        if (!is.na(r$source_url) && nzchar(r$source_url))
-          tags$a(href = r$source_url, target = "_blank", rel = "noopener", "DHCS original",
-                 span(class = "visually-hidden", "(opens in a new tab)")),
-        close_button())),
-    tags$iframe(src = src, class = "viewer-frame", title = sprintf("%s, page %s", id, page)))
+    head(
+      status_badge(transform(r, superseded_by = paste(IDX$superseded_by[[id]] %||% character(), collapse = ", "))),
+      span(class = "viewer-page", paste("Page", page)),
+      tags$a(href = url, target = "_blank", rel = "noopener",
+             if (LOCAL_VIEWER) "New tab" else "Open on DHCS",
+             span(class = "visually-hidden", "(opens in a new tab)")),
+      close_button()),
+    div(class = "viewer-body",
+      span(class = "viewer-loading", role = "status",
+           if (LOCAL_VIEWER) "Loading the letter…" else "Loading the letter from DHCS…"),
+      tags$iframe(src = src, class = "viewer-frame", title = sprintf("%s, page %s", id, page),
+                  referrerpolicy = "no-referrer")),
+    if (!LOCAL_VIEWER) p(class = "viewer-note",
+      "DHCS's own copy. If DHCS asks you to confirm you are a person, do it here or open the letter on DHCS."))
 }
 
 #' Answer settings: off, the server's model, or the reader's own provider,
@@ -283,7 +305,7 @@ ui <- function(req) page_fluid(
   title = "APL Search",
   lang = "en",
   tags$a(href = "#main", class = "visually-hidden-focusable skip-link", "Skip to results"),
-  tags$head(tags$link(rel = "stylesheet", href = "app.css"), tags$script(src = "app.js"),
+  tags$head(tags$link(rel = "stylesheet", href = asset("app.css")), tags$script(src = asset("app.js")),
             tags$meta(name = "description", content = "Search DHCS All Plan Letters for Medi-Cal managed care.")),
   div(class = "shell",
     tags$header(class = "masthead",
@@ -416,12 +438,12 @@ server <- function(input, output, session) {
   })
 
   observe({
-    # Only a letter this index has a PDF for, at a page it has; anything
+    # Only an indexed letter that can be opened, at a page it has; anything
     # else the browser sends is ignored.
     o <- input$open_letter
     id <- clean_query(o$id, max = 20)
-    r <- IDX$letters[IDX$letters$id == id & !is.na(IDX$letters$filename), , drop = FALSE]
-    req(nrow(r) == 1)
+    r <- IDX$letters[IDX$letters$id == id & IDX$letters$in_index %in% TRUE, , drop = FALSE]
+    req(nrow(r) == 1, !is.null(letter_url(r)))
     page <- suppressWarnings(as.integer(unlist(o$page))[1])
     n <- suppressWarnings(as.integer(r$pages))
     if (is.na(page) || page < 1 || (!is.na(n) && page > n)) page <- 1L

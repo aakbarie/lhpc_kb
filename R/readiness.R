@@ -130,11 +130,16 @@ kb_readiness <- function(cfg = kb_config()) {
   pdfs <- if (dir.exists(file.path(cfg$pdf_dir, "dhcs_apl")))
     list.files(file.path(cfg$pdf_dir, "dhcs_apl"), pattern = "\\.pdf$", ignore.case = TRUE)
   else character()
+  # With the default viewer, letters open from dhcs.ca.gov and the PDFs are
+  # only read when the index is built or refreshed.
+  local_viewer <- identical(cfg$viewer, "local")
   rows$pdfs <- readiness_row("pdfs", "Letter PDFs",
-    if (length(pdfs)) "ok" else "missing",
-    if (length(pdfs)) sprintf("%s PDFs", format(length(pdfs), big.mark = ","))
-    else paste0(shown(file.path(cfg$pdf_dir, "dhcs_apl")), "/ is empty"),
-    "Results cannot open the letter at the cited page.",
+    if (length(pdfs)) "ok" else if (local_viewer) "missing" else "optional",
+    paste0(if (length(pdfs)) sprintf("%s PDFs", format(length(pdfs), big.mark = ","))
+           else paste0(shown(file.path(cfg$pdf_dir, "dhcs_apl")), "/ is empty"),
+           if (local_viewer) "; letters open from this server" else "; letters open from the DHCS site"),
+    if (local_viewer) "Results cannot open the letter at the cited page (KB_VIEWER=local)."
+    else "The index cannot be built or refreshed here. Reading is unaffected: letters open from the DHCS site.",
     "Rscript -e 'source(\"R/fetch.R\"); fetch_all(\"dhcs_apl\")'")
 
   # --- currency: letters DHCS lists that the index does not have -------------
