@@ -83,10 +83,8 @@ template_interpret <- function(res) {
 interpret_results <- function(res, cfg = kb_config()) {
   prompt <- template_interpret(res)
   out <- tryCatch({
-    chat <- ellmer::chat_openai(system_prompt = SYSTEM_PROMPT_CAUSAL,
-                                model = cfg$chat_model %||% "gpt-4",
-                                echo = "none")
-    as.character(chat$chat(prompt))
+    chat <- kb_chat(SYSTEM_PROMPT_CAUSAL, cfg)
+    kb_chat_text(chat$chat(prompt))
   }, error = function(e) NULL)
   list(prompt = prompt, answer = out)
 }

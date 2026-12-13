@@ -66,7 +66,13 @@ kb_config <- function() {
     # holding the model constant and modest keeps answer quality a measure of
     # the grounding rather than of model cleverness. The framework assistant
     # is a lookup with citations, not a reasoner.
-    chat_model = env_chr("KB_CHAT_MODEL", "gpt-4"),
+    # "openai" (needs OPENAI_API_KEY) | "ollama" (local; set KB_CHAT_MODEL to
+    # a model you have pulled). Local keeps the assistant on-machine and
+    # makes both apps fully usable without a paid key.
+    chat_provider = env_chr("KB_CHAT_PROVIDER", "openai"),
+    chat_model = env_chr("KB_CHAT_MODEL",
+                         if (identical(env_chr("KB_CHAT_PROVIDER", "openai"), "ollama")) ""
+                         else "gpt-4"),
 
     # --- embedding ----------------------------------------------------------
     # "ollama" (local, nothing leaves the machine) | "openai" | "azure".
@@ -84,6 +90,54 @@ kb_config <- function() {
     azure_endpoint     = env_chr("AZURE_OPENAI_ENDPOINT", ""),
     azure_api_version  = env_chr("AZURE_OPENAI_API_VERSION", "2024-10-21")
   )
+}
+
+#' A chat object for the configured provider.
+#'
+#' One constructor for both the instrument's assistant and the analytics
+#' interpreter, so switching provider is a setting rather than a code edit
+#' in two places. Errors (no key, no model) are raised here and caught by
+#' the callers, which already degrade to "unavailable".
+kb_chat <- function(system_prompt, cfg = kb_config()) {
+  if (identical(cfg$chat_provider, "ollama")) {
+    if (!nzchar(cfg$chat_model))
+      stop("KB_CHAT_PROVIDER=ollama needs KB_CHAT_MODEL (a model shown by `ollama list`).",
+           call. = FALSE)
+    return(ellmer::chat_ollama(system_prompt = system_prompt, model = cfg$chat_model,
+                               base_url = cfg$ollama_base_url, echo = "none"))
+  }
+  ellmer::chat_openai(system_prompt = system_prompt, model = cfg$chat_model %||% "gpt-4",
+                      echo = "none")
+}
+
+#' The reply as plain text. Reasoning models served by Ollama prefix their
+#' answer with a <think> block; that is the model's scratch work, not the
+#' answer, and it would otherwise be shown to the operator and written to
+#' the ledger as if it were.
+kb_chat_text <- function(reply)
+  trimws(gsub("(?s)<think>.*?</think>", "", as.character(reply), perl = TRUE))
+
+#' Can the configured chat provider answer? Cheap: a key check for OpenAI,
+#' one local HTTP call for Ollama. Returns list(ok, detail).
+kb_chat_status <- function(cfg = kb_config()) {
+  if (identical(cfg$chat_provider, "ollama")) {
+    if (!nzchar(cfg$chat_model))
+      return(list(ok = FALSE, detail = "KB_CHAT_PROVIDER=ollama but KB_CHAT_MODEL is not set"))
+    tags <- tryCatch(
+      httr2::request(paste0(sub("/+$", "", cfg$ollama_base_url), "/api/tags")) |>
+        httr2::req_timeout(3) |> httr2::req_perform() |> httr2::resp_body_json(),
+      error = function(e) NULL)
+    if (is.null(tags))
+      return(list(ok = FALSE, detail = paste("Ollama is not answering at", cfg$ollama_base_url)))
+    have <- vapply(tags$models, function(m) m$name %||% "", "")
+    want <- cfg$chat_model
+    if (!want %in% have && !paste0(want, ":latest") %in% have)
+      return(list(ok = FALSE, detail = sprintf("model %s is not pulled (ollama pull %s)", want, want)))
+    return(list(ok = TRUE, detail = sprintf("Ollama, model %s (local)", want)))
+  }
+  if (!nzchar(Sys.getenv("OPENAI_API_KEY")))
+    return(list(ok = FALSE, detail = "OPENAI_API_KEY is not set"))
+  list(ok = TRUE, detail = sprintf("OpenAI, model %s", cfg$chat_model))
 }
 
 # Embedder resolution, carried over unchanged. The returned function bakes its

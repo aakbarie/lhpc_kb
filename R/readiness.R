@@ -95,13 +95,16 @@ kb_readiness <- function(cfg = kb_config()) {
     "Rscript -e 'source(\"R/graph.R\"); build_graph()'  (needs the chunk store)",
     "instrument")
 
-  # --- LLM key --------------------------------------------------------------
-  key <- nzchar(Sys.getenv("OPENAI_API_KEY"))
-  rows$llm <- readiness_row("llm", "OpenAI API key",
-    if (key) "ok" else "missing",
-    if (key) sprintf("set; chat model %s", cfg$chat_model) else "OPENAI_API_KEY is not set",
+  # --- language model -------------------------------------------------------
+  chat <- kb_chat_status(cfg)
+  rows$llm <- readiness_row("llm", "Language model",
+    if (chat$ok) "ok" else "missing",
+    chat$detail,
     "Instrument Assist returns passages but no answer; the Analytics Reading page cannot interpret.",
-    "Copy .env.example to .env and set OPENAI_API_KEY=...",
+    if (identical(cfg$chat_provider, "ollama"))
+      paste0("ollama pull ", if (nzchar(cfg$chat_model)) cfg$chat_model else "<model>",
+             "  (and set KB_CHAT_MODEL in .env)")
+    else "In .env set OPENAI_API_KEY=...  or run locally: KB_CHAT_PROVIDER=ollama and KB_CHAT_MODEL=<model>",
     c("instrument", "analytics"))
 
   # --- member cohort --------------------------------------------------------

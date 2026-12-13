@@ -393,7 +393,7 @@ server <- function(input, output, session) {
     i <- reading()
     if (is.null(i) && !ready(ready_now(), "llm")) return(
       readiness_notice(ready_now(), "llm",
-        "The Reading page sends the estimates (never case data) to a language model for a plain-language summary. No API key is configured, so it is unavailable. Every estimate on the other pages is computed locally and is unaffected."))
+        "The Reading page sends the estimates (never case data) to a language model for a plain-language summary. No model is available, so it is unavailable. Every estimate on the other pages is computed locally and is unaffected."))
     if (is.null(i)) return(div(class = "cau-panel p-3",
       div(style = paste0("color:", CAU$ink_soft, ";font-size:13.5px;margin-bottom:.7rem;"),
           "A live model call takes several seconds, so it runs when you ask for it ",

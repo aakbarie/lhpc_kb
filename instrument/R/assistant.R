@@ -207,17 +207,19 @@ ask_framework <- function(question, case_id, authorities = "APL 21-011",
                 else "No passage in the case's authority matched that question."))
   }
 
-  # No key: show what would have been sent, and say no answer was composed,
-  # rather than surface a provider error as if it were the assistant's reply.
-  if (!nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  # No model: show what would have been sent, and say no answer was
+  # composed, rather than surface a provider error as if it were the
+  # assistant's reply.
+  st <- kb_chat_status(cfg)
+  if (!st$ok) {
     ledger_append(case_id, "assistance.returned", "assistant", "machine",
                   framework_version = spec_version,
                   payload = list(question = q, passages = nrow(passages), answer = "",
                                  note = "no model configured"))
     return(list(refused = FALSE, answer = NULL, passages = passages, citations = NULL,
-                note = paste("No language model is configured (OPENAI_API_KEY is not set),",
-                             "so no answer was composed. The passages the model would",
-                             "have been given are listed below.")))
+                note = paste0("No language model is available (", st$detail, "), so no ",
+                              "answer was composed. The passages the model would have ",
+                              "been given are listed below.")))
   }
 
   context <- paste(sprintf("[%s, page %d] %s", passages$policy_number,
@@ -228,10 +230,8 @@ ask_framework <- function(question, case_id, authorities = "APL 21-011",
   # object, and passing that into the ledger payload fails at toJSON with
   # "No method asJSON S3 class" — after the model has already been billed.
   answer <- tryCatch({
-    chat <- ellmer::chat_openai(system_prompt = ASSISTANT_PROMPT,
-                                model = cfg$chat_model %||% "gpt-4",
-                                echo = "none")
-    as.character(chat$chat(paste0("Question: ", q, "\n\nPassages:\n", context)))
+    chat <- kb_chat(ASSISTANT_PROMPT, cfg)
+    kb_chat_text(chat$chat(paste0("Question: ", q, "\n\nPassages:\n", context)))
   }, error = function(e) paste0("(assistant unavailable: ", conditionMessage(e), ")"))
 
   cites <- verify_assistant_citations(answer, passages)

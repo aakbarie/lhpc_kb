@@ -576,7 +576,7 @@ server <- function(input, output, session) {
       readiness_notice(ready_now(), "store",
         "The assistant answers only from corpus passages, and no corpus is built. Questions are still written to the ledger, and determination requests are still refused, but no passage can be retrieved."),
       readiness_notice(ready_now(), "llm",
-        "Without an API key the assistant can retrieve and show passages, but cannot compose an answer from them."),
+        "Without a language model the assistant can retrieve and show passages, but cannot compose an answer from them."),
       textAreaInput("ask_q", NULL, width = "100%", rows = 2,
                     placeholder = "e.g. How long do we have to acknowledge a grievance?"),
       actionButton("ask_go", "Ask the framework", class = "btn-primary"),
