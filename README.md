@@ -37,7 +37,7 @@ are the hard part. Each stage was added only if it moved the evaluation
 | Currency | The supersession graph (160 edges, read from DHCS's own titles) demotes a replaced letter when its replacement is in the index, and follows a superseded letter with its replacement |
 | As of | A question about a past date sees only the letters in force then |
 | Pins and programs | A named letter is pinned; a program map answers renamings ("In Lieu of Services" are now Community Supports) and replacements |
-| Pages | Letters are collapsed to their best page; the response quotes the best sentence on it |
+| Pages | Letters are collapsed to their best page; the response quotes the best sentence from the top three letters' pages, cited at the page it is on, and says so when its letter has been replaced or retired |
 
 A statement heads the response when the catalog and graph answer outright:
 "APL 21-012 is no longer in effect. It was superseded by APL 23-032 on
@@ -65,8 +65,16 @@ one away or try an alternative.
 | Shipped, EmbeddingGemma 270M | 0.95 | 0.95 | 0.97 | 0.97 |
 | Shipped, all three embeddings fused | 0.95 | 0.95 | 0.96 | 0.97 |
 
-Median 148 ms per question on the development Mac (Apple silicon), 231 ms
-at worst, with the query embedded locally.
+Median 290 ms per question on the development Mac (Apple silicon), 361 ms
+at worst, with the query embedded locally. Most of it (about 200 ms) is
+choosing the quoted sentence, which embeds the candidate sentences from three
+pages; the ranking itself takes under 70 ms.
+
+These questions came from an earlier project and suit the search well.
+Role-based acceptance testing ([docs/uat](docs/uat/README.md)) found
+everyday wordings it handles less well, such as "can a member keep seeing
+their old doctor", which does not reach the continuity-of-care letter. A
+harder question set is the next measure to build.
 
 What the numbers say:
 
@@ -97,7 +105,7 @@ questions in view, so treat the last rows as an upper bound. To reproduce:
 R 4.3 or later and [Ollama](https://ollama.com) with `nomic-embed-text`.
 
 ```bash
-Rscript install.R                    # packages, then a readiness report
+Rscript install.R --all              # packages for the app and the build pipeline, then a readiness report
 ollama pull nomic-embed-text
 Rscript -e 'source("R/fetch.R"); fetch_all("dhcs_apl")'   # letters, from the Internet Archive
 Rscript -e 'source("R/ingest.R"); ingest_all()'           # page-anchored passages, embedded

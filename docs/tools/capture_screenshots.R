@@ -179,7 +179,11 @@ js("$('.modal').modal('hide'); 0"); Sys.sleep(0.8)
 
 if (with_model) {
   search(app$url, "Who qualifies for Enhanced Care Management?")
-  click("#ask"); idle(timeout = 300)
+  # Answers are written in the background, so Shiny is idle while one is
+  # being written: wait for the answer itself.
+  click("#ask")
+  for (i in 1:600) { if (isTRUE(js("!!document.querySelector('.answer-text, .alert-secondary')"))) break; Sys.sleep(0.5) }
+  idle()
   shot("fig-4-2-written-answer", list(
     list(sel = ".llm-badge", n = 1, side = "bottom"),
     list(sel = ".answer-text", n = 2, side = "left"),
@@ -197,7 +201,7 @@ message("APL Search (fresh clone)")
 app <- start_app(8182, c(LHPC_DATA_DIR = fresh, KB_CHAT_MODEL = "", KB_APL_MIRROR = ""))
 search(app$url, "doula services")
 shot("fig-2-2-fresh", list(
-  list(sel = ".alert-warning", n = 1, side = "inside"),
+  list(sel = ".alert-warning", n = 1, side = "left"),
   list(sel = ".alert-secondary, .empty", n = 2, side = "left")))
 click(".alert-warning a", "Details")
 shot("fig-2-3-fresh-status")

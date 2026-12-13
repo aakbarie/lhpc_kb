@@ -218,11 +218,25 @@ kb_chat_status <- function(cfg = kb_config(), llm = server_llm(cfg)) {
   if (identical(llm$provider, "azure") && !nzchar(llm$endpoint %||% ""))
     return(list(ok = FALSE, detail = if (reader) "Enter your Azure OpenAI endpoint."
                                      else "Azure OpenAI needs an endpoint (AZURE_OPENAI_ENDPOINT)"))
+  if (identical(llm$provider, "azure") && reader && !azure_endpoint_ok(llm$endpoint))
+    return(list(ok = FALSE, detail = "The endpoint must be an Azure OpenAI address, such as https://<resource>.openai.azure.com."))
   list(ok = TRUE, detail = llm_label(llm))
 }
 
+#' A reader's Azure endpoint: https, on an Azure OpenAI host. The server
+#' calls it, so an address inside the operator's network must not pass.
+#' KB_AZURE_HOSTS adds host suffixes (comma-separated) for other clouds.
+azure_endpoint_ok <- function(url) {
+  u <- tryCatch(httr2::url_parse(trimws(url)), error = function(e) NULL)
+  if (is.null(u) || !identical(u$scheme, "https") || !nzchar(u$hostname %||% "") || !is.null(u$port)) return(FALSE)
+  allowed <- c(".openai.azure.com", ".cognitiveservices.azure.com", ".services.ai.azure.com",
+               trimws(strsplit(Sys.getenv("KB_AZURE_HOSTS"), ",")[[1]]))
+  allowed <- allowed[nzchar(allowed)]
+  any(endsWith(tolower(u$hostname), tolower(allowed)))
+}
+
 #' May readers bring their own model? On unless the operator says not.
-own_model_allowed <- function() !Sys.getenv("KB_ALLOW_OWN_MODEL", "1") %in% c("0", "false", "FALSE")
+own_model_allowed <- function() !tolower(trimws(Sys.getenv("KB_ALLOW_OWN_MODEL", "1"))) %in% c("0", "false", "no", "off")
 
 # Embedder resolution, carried over unchanged. The returned function bakes its
 # settings in as literals rather than capturing them: ragnar persists the

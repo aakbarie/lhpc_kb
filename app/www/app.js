@@ -7,6 +7,17 @@
   $(document).on("input", "#q", function () {
     if (window.Shiny && Shiny.setInputValue) Shiny.setInputValue("q_typed", this.value);
   });
+  // Escape in the search box closes an open letter (below) but never wipes
+  // the question, as a type="search" box otherwise does.
+  $(document).on("keydown", "#q", function (e) {
+    if (e.key === "Escape") e.preventDefault();
+  });
+  // Links that act as buttons (Answer settings, Status, Details) answer to
+  // Space as well as Enter.
+  $(document).on("keydown", "a.action-button", function (e) {
+    if (e.key === " ") { e.preventDefault(); this.click(); }
+  });
+
   // Enter in the box and the Search button both submit the form.
   $(document).on("submit", "form.search", function (e) {
     e.preventDefault();
@@ -73,8 +84,9 @@
   $(document).on("shiny:connected", function () {
     Shiny.addCustomMessageHandler("set_query", function (q) { $("#q").val(q); });
     Shiny.addCustomMessageHandler("forget_key", function (msg) {
+      // Clear the field and the input cache Shiny keeps under its type.
       $("#llm_key").val("");
-      Shiny.setInputValue("llm_key", "");
+      Shiny.setInputValue("llm_key:shiny.password", "");
     });
     Shiny.addCustomMessageHandler("viewer_open", function (on) {
       $("#main").toggleClass("has-viewer", !!on);

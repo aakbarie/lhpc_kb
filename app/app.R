@@ -30,7 +30,8 @@ readiness_report(READY)
 # everyone, without a restart.
 READY_AT <- Sys.time()
 readiness_now <- function(force = FALSE) {
-  if (force || difftime(Sys.time(), READY_AT, units = "secs") > 60) {
+  age <- difftime(Sys.time(), READY_AT, units = "secs")
+  if ((force && age > 10) || age > 60) {
     READY <<- kb_readiness(CFG); READY_AT <<- Sys.time()
   }
   READY
@@ -41,6 +42,24 @@ IDX <- apl_index(CFG)
 index_stamp <- function() paste(file.mtime(c(CFG$store_path, graph_path(CFG))), collapse = "|")
 current_index <- function() { IDX <<- apl_index(CFG); IDX }
 if (ready(READY, "embed")) invisible(embed_question("warm up", CFG))   # load the model now, not on the first search
+
+# Written answers run in background R processes, so a reader waiting on a
+# language model never holds up anyone else's search. Started on the first
+# request; KB_ANSWER_WORKERS sets how many answers can be written at once.
+# The worker is a local process: a reader's key reaches it in memory, over
+# a local socket, and is never written anywhere.
+answer_workers <- local({
+  started <- FALSE
+  function() {
+    if (started) return(invisible(TRUE))
+    n <- max(1L, suppressWarnings(as.integer(Sys.getenv("KB_ANSWER_WORKERS", "2"))), na.rm = TRUE)
+    mirai::daemons(n)
+    mirai::everywhere({ setwd(root); suppressMessages(source(file.path("R", "answer.R"))) }, root = ROOT)
+    started <<- TRUE
+    invisible(TRUE)
+  }
+})
+onStop(function() try(mirai::daemons(0), silent = TRUE))
 
 EXAMPLES <- c(
   "Who qualifies for Enhanced Care Management?",
@@ -121,6 +140,9 @@ response_ui <- function(res, ready_now, answer = NULL, llm_on = FALSE) {
   if (identical(res$notice, "no_index"))
     return(tagList(readiness_notice(ready_now, "store"),
                    lapply(res$statement %||% character(), function(s) p(class = "statement", s))))
+  if (identical(res$notice, "too_vague"))
+    return(div(class = "empty", p("Add a few words about the requirement, or an APL number, such as",
+                                  " \"doula services\" or \"APL 23-032\".")))
   if (identical(res$notice, "no_match") && is.null(res$letters))
     return(div(class = "empty", p("Nothing in the letters matches that. Try other words, or an APL number.")))
   L <- res$letters
@@ -149,6 +171,10 @@ answer_ui <- function(answer, res, llm_on) {
   if (is.null(answer))
     return(div(class = "ask", actionButton("ask", "Write a short answer", class = "btn-outline-primary btn-sm"),
                span(class = "ask-note", "A language model writes it from the passages below, and cites them.")))
+  if (isTRUE(answer$pending))
+    return(div(class = "ask", role = "status",
+               span(class = "spinner-border spinner-border-sm text-secondary", `aria-hidden` = "true"),
+               span(class = "ask-note", "Writing an answer from the passages below. Search keeps working meanwhile.")))
   if (!isTRUE(answer$ok)) return(div(class = "alert alert-secondary small", "No answer: ", answer$detail))
   bad <- answer$citations[!answer$citations$ok, , drop = FALSE]
   div(class = "answer",
@@ -285,7 +311,20 @@ ui <- function(req) page_fluid(
 
 # --- server -------------------------------------------------------------------
 
+# Errors reach readers as a generic message; the detail goes to the log.
+options(shiny.sanitize.errors = TRUE)
+
 server <- function(input, output, session) {
+  # The page and its connection must come from the same site: another web
+  # page cannot open a session here and drive it. (Set KB_CHECK_ORIGIN=0 if
+  # a proxy rewrites the Host header.)
+  origin <- session$request$HTTP_ORIGIN %||% ""
+  host <- session$request$HTTP_HOST %||% ""
+  if (!identical(Sys.getenv("KB_CHECK_ORIGIN", "1"), "0") && nzchar(origin) && nzchar(host) &&
+      !identical(sub("^[a-z]+://", "", tolower(origin)), tolower(host))) {
+    session$close()
+    return(invisible())
+  }
   ready_now <- reactiveVal(readiness_now())
   observe({ invalidateLater(60000); ready_now(readiness_now()) })
   query <- reactiveVal("")
@@ -297,13 +336,16 @@ server <- function(input, output, session) {
     st <- llm_state()
     switch(st$mode, server = server_llm(CFG), own = st$own, NULL)
   })
-  debug <- reactive(identical(as.character(parseQueryString(session$clientData$url_search)$debug)[1], "1"))
+  # A query string the browser could not have made (a NUL byte, broken
+  # UTF-8) parses as empty rather than ending the session in an error.
+  url_params <- function(s) tryCatch(parseQueryString(s), error = function(e) list())
+  debug <- reactive(identical(as.character(url_params(session$clientData$url_search)$debug)[1], "1"))
 
   # A shared link (?q=...) runs its search on arrival, and Back or Forward
   # brings back the search that address names.
   via <- reactiveVal("url")
   observe({
-    q <- clean_query(parseQueryString(session$clientData$url_search)$q)
+    q <- clean_query(url_params(session$clientData$url_search)$q)
     if (!identical(q, isolate(query()))) {
       session$sendCustomMessage("set_query", q)
       via("url"); query(q)
@@ -311,7 +353,7 @@ server <- function(input, output, session) {
   }) |> bindEvent(session$clientData$url_search)
 
   # Typing searches after a pause; Enter or an example searches at once.
-  typed <- debounce(reactive(input$q_typed), 400)
+  typed <- debounce(reactive(input$q_typed), 600)
   observe({ q <- clean_query(typed()); if (nchar(q) >= 3 || !nzchar(q)) { via("typed"); query(q) } }) |> bindEvent(typed())
   observe({ via("submit"); query(clean_query(input$q_submit$value)) }) |> bindEvent(input$q_submit)
 
@@ -329,8 +371,9 @@ server <- function(input, output, session) {
   observe({
     q <- query()
     answer(NULL)
+    open(NULL)   # a letter from the last search does not stay beside this one
     how <- isolate(via())
-    if (!identical(clean_query(isolate(parseQueryString(session$clientData$url_search)$q)), q)) {
+    if (!identical(clean_query(isolate(url_params(session$clientData$url_search)$q)), q)) {
       mode <- if (how == "typed" && last_via == "typed") "replace" else "push"
       updateQueryString(if (nzchar(q)) paste0("?q=", utils::URLencode(q, reserved = TRUE)) else "?", mode = mode)
     }
@@ -346,13 +389,28 @@ server <- function(input, output, session) {
     response_ui(result(), ready_now(), answer(), llm_on = !is.null(llm_active()))
   })
 
+  answer_task <- ExtendedTask$new(function(res, llm) {
+    mirai::mirai(c(write_answer(res, cfg, llm), list(question = res$question)), res = res, cfg = CFG, llm = llm)
+  })
   observe({
     res <- result()
     llm <- llm_active()
     req(llm)
-    a <- withProgress(message = "Writing an answer from the passages", value = 0.3, write_answer(res, CFG, llm))
-    answer(a)
+    answer_workers()
+    answer(list(pending = TRUE))
+    answer_task$invoke(res, llm)
   }) |> bindEvent(input$ask)
+  # An answer that arrives after the reader has moved on to another search
+  # is for that earlier search, and is dropped.
+  observe({
+    st <- answer_task$status()
+    if (st == "success") {
+      a <- answer_task$result()
+      if (identical(a$question, isolate(result()$question))) answer(a)
+    } else if (st == "error") {
+      answer(list(ok = FALSE, detail = "the answer could not be written; try again"))
+    }
+  })
 
   observe({
     # Only a letter this index has a PDF for, at a page it has; anything
@@ -426,7 +484,10 @@ server <- function(input, output, session) {
       # The key now lives in this session on the server; drop the browser's copy.
       session$sendCustomMessage("forget_key", TRUE)
     } else {
-      llm_state(list(mode = mode, own = st$own))
+      # Leaving "own" forgets the reader's key; choosing it again asks anew.
+      own <- st$own
+      if (!is.null(own)) own$key <- ""
+      llm_state(list(mode = mode, own = own))
     }
     answer(NULL)
     removeModal()

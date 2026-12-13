@@ -118,6 +118,35 @@ test_that(".env values lose inline comments unless quoted", {
   for (v in paste0("KB_T", 1:4)) Sys.unsetenv(v)
 })
 
+test_that("highlighting never re-marks its own tags or splits an entity", {
+  h <- highlight("Doula services are marked in P&Ps.", "doula services marked", around = FALSE)
+  expect_false(grepl("mark>[A-Za-z]*mark>", h))
+  expect_equal(lengths(regmatches(h, gregexpr("<mark>", h))), 3)
+  expect_match(highlight("P&Ps and amp", "amp", around = FALSE), "P&amp;Ps", fixed = TRUE)
+  expect_match(highlight("<script>x</script>", "script", around = FALSE), "&lt;", fixed = TRUE)
+})
+
+test_that("a reader's Azure endpoint must be an Azure OpenAI address", {
+  expect_true(azure_endpoint_ok("https://res.openai.azure.com"))
+  expect_false(azure_endpoint_ok("http://res.openai.azure.com"))
+  expect_false(azure_endpoint_ok("https://169.254.169.254"))
+  expect_false(azure_endpoint_ok("https://res.openai.azure.com.evil.example"))
+  st <- kb_chat_status(kb_config(), list(provider = "azure", model = "m", key = "k", endpoint = "https://10.0.0.5", source = "reader"))
+  expect_false(st$ok)
+})
+
+test_that("a question with nothing to search on asks for more", {
+  expect_equal(search_letters("the", list(letters = data.frame(id = character())))$notice, "too_vague")
+  expect_equal(search_letters("!!!", list(letters = data.frame(id = character())))$notice, "too_vague")
+})
+
+test_that("DHCS title clutter is removed, nested parentheses included", {
+  expect_equal(clean_title("APL 20-017: Requirements for Reporting Managed Care Program Data (Supersedes APLs 14-013 (Revised) and 14-012)"),
+               "Requirements for Reporting Managed Care Program Data")
+  expect_equal(clean_title("APL 21-011: Grievance and Appeals Requirements (Supersedes APL 17-006) APL 21-011 Member Notices: Notice of Action"),
+               "Grievance and Appeals Requirements")
+})
+
 # --- on the built index ---------------------------------------------------------
 
 idx_or_skip <- function() {

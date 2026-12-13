@@ -12,5 +12,11 @@ if (!file.exists(file.path("app", "app.R")))
 
 port <- if (length(args)) as.integer(args[[1]]) else 8130L
 if (is.na(port)) stop("usage: Rscript run.R [port]", call. = FALSE)
+# Check the port before loading the app, so a second copy fails at once and
+# says why, rather than loading for seconds and then failing.
+busy <- tryCatch({ s <- httpuv::startServer("127.0.0.1", port, list()); httpuv::stopServer(s); FALSE },
+                 error = function(e) TRUE)
+if (busy) stop(sprintf("port %d is already in use: another copy may be running. Stop it, or start on another port: Rscript run.R %d",
+                       port, port + 10L), call. = FALSE)
 shiny::runApp("app", port = port, host = "127.0.0.1",
               launch.browser = !nzchar(Sys.getenv("KB_NO_BROWSER")))

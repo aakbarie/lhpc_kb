@@ -99,7 +99,11 @@ search_opts <- function(...) {
 #' letter is about. Supersession is shown from the graph, not from the title.
 clean_title <- function(t) {
   t <- sub("^\\s*APL\\s*\\d{2}-\\d{3}[A-Za-z]?\\s*(\\(REVISED\\))?\\s*[:.\\-]?\\s*", "", t, ignore.case = TRUE)
-  t <- gsub("\\((Supersedes|Supercedes|Supersede|Replaces)[^)]*\\)", "", t, ignore.case = TRUE)
+  # After a supersession note, "APL 21-011 Member Notices: ..." lists the
+  # letter's attachments, not its title.
+  t <- sub("(\\))\\s+APL\\s*\\d{2}-\\d{3}\\b.*$", "\\1", t, perl = TRUE)
+  # One level of nesting: "(Supersedes APLs 14-013 (Revised) and 14-012)".
+  t <- gsub("\\((Supersedes|Supercedes|Supersede|Replaces)(?:[^()]|\\([^()]*\\))*\\)", "", t, ignore.case = TRUE, perl = TRUE)
   t <- sub("\\s*(Superseded|Supserseded|Supersceded|Replaced)\\s+(by|with).*$", "", t, ignore.case = TRUE)
   t <- sub("\\s+(AP[L]?\\s*\\d{2}-\\d{3}\\s+)?Attachments?\\b.*$", "", t)
   t <- sub("\\s*[-–]?\\s*RETIRED?\\s*$", "", t)
@@ -848,16 +852,17 @@ best_excerpt <- function(idx, question, text, qv = NULL, n = 2, weight = rep(1, 
     st <- stem_terms(content_terms(x))
     if (!length(terms)) 0 else mean(terms %in% st)
   }, 0)
+  # A fragment of a list ("3) Enhanced Coordination of Care;") matches the
+  # words but says nothing; quote whole statements. Only those are embedded.
+  words <- lengths(strsplit(s, "\\s+"))
+  quotable <- which(words >= 8)
   sem <- rep(0, length(s))
-  if (!is.null(qv)) {
-    sv <- embed_question(s, idx$cfg)
-    if (!is.null(sv) && nrow(sv) == length(s))
-      sem <- as.numeric(sv %*% qv) / (sqrt(rowSums(sv^2)) * sqrt(sum(qv^2)))
+  if (!is.null(qv) && length(quotable)) {
+    sv <- embed_question(s[quotable], idx$cfg)
+    if (!is.null(sv) && nrow(sv) == length(quotable))
+      sem[quotable] <- as.numeric(sv %*% qv) / (sqrt(rowSums(sv^2)) * sqrt(sum(qv^2)))
   }
   score <- (sem + 0.3 * lex) * weight[src]
-  # A fragment of a list ("3) Enhanced Coordination of Care;") matches the
-  # words but says nothing; quote whole statements.
-  words <- lengths(strsplit(s, "\\s+"))
   score[words < 8] <- -Inf
   if (all(!is.finite(score))) return(NULL)
   i <- which.max(score)
@@ -909,9 +914,15 @@ highlight <- function(text, question, width = 300, around = TRUE) {
   }
   frag <- substr(flat, start, start + width)
   frag <- htmltools::htmlEscape(frag)
-  for (t in terms) {
-    esc <- gsub("([][{}().^$+*?|\\\\])", "\\\\\\1", stem_terms(t), perl = TRUE)
-    frag <- gsub(sprintf("\\b(%s[a-z]*)", esc), "<mark>\\1</mark>", frag, perl = TRUE, ignore.case = TRUE)
+  # One pass with every term at once, so a later term ("mark") never matches
+  # inside a tag an earlier one inserted, and never right after "&", so a
+  # term like "amp" cannot split an entity such as "&amp;".
+  stems <- unique(stem_terms(terms))
+  stems <- stems[nzchar(stems)]
+  if (length(stems)) {
+    esc <- gsub("([][{}().^$+*?|\\\\])", "\\\\\\1", stems[order(-nchar(stems))], perl = TRUE)
+    frag <- gsub(sprintf("(?<![&#\\w])((?:%s)[a-z]*)", paste(esc, collapse = "|")), "<mark>\\1</mark>",
+                 frag, perl = TRUE, ignore.case = TRUE)
   }
   paste0(if (start > 1) "…", frag, if (nchar(flat) > start + width) "…")
 }
@@ -947,6 +958,12 @@ search_letters <- function(question, idx = apl_index(), k = 8, opts = search_opt
   res$trace$understand_ms <- tick()
   res$trace$normalized <- norm$text
   res$trace$changes <- norm$changes
+
+  # Nothing to search on: no letter number and only words like "the" or "!!!".
+  if (!length(named) && is.null(as_of) && !length(content_terms(q))) {
+    res$notice <- "too_vague"
+    return(res)
+  }
 
   if (is.null(idx$con)) {
     res$notice <- "no_index"

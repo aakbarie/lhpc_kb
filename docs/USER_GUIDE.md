@@ -102,7 +102,9 @@ Select **Details** to see each component and the command that builds it
 ### 3.1 Asking a question
 
 Type a question in the search box the way you would ask a colleague.
-Results appear as you pause typing; press **Enter** to search at once.
+Results appear as you pause typing; press **Enter** or select **Search** to
+search at once. Each search is kept in the browser's history, so **Back**
+returns to the one before.
 
 Questions that work well:
 
@@ -278,14 +280,17 @@ Select **Status** to see each component and what its absence costs.
 
 | Component | Needed for | Built by |
 | --- | --- | --- |
-| Letter index | Search | `fetch_all("dhcs_apl")`, then `ingest_all()` |
-| Embedder | Search by meaning | Ollama with `nomic-embed-text` |
-| Supersession graph | Current/superseded status, replacements | `build_graph()` |
+| Search index | Search | `fetch_all("dhcs_apl")`, then `ingest_all()` |
+| Embedding model | Search by meaning | Ollama with `nomic-embed-text` |
+| Letter graph | Current, superseded and retired status; replacements | `build_graph()` |
 | Letter PDFs | Opening letters | `fetch_all("dhcs_apl")` |
 | Newest letters | Searching the newest guidance | see 5.2 |
 | Language model | Written answers (optional) | `.env` settings |
 
-Select **Re-check** after building a component.
+The panel re-checks itself every minute; select **Re-check** to check at
+once after building a component. A language model named in `.env` that
+cannot be used (no key, or not pulled) is shown as missing, though search
+does not need it.
 
 ### 5.2 Adding new letters
 
@@ -310,9 +315,10 @@ not need restarting.
 
 | Symptom | Cause | Remedy |
 | --- | --- | --- |
-| "Reduced mode. Missing: Letter index" | The index has not been built | Section 5.2, steps 2 and 4 |
-| Search returns nothing; Status shows the embedder missing | Ollama is not running, or lacks the model | Start Ollama; `ollama pull nomic-embed-text` |
-| Letters show no current/superseded status | The graph has not been built | `build_graph()` |
+| "Reduced mode. Missing: Search index" | The index has not been built | Section 5.2, steps 2 and 4 |
+| Results match words only; "Search by meaning is unavailable right now" | Ollama is not running, lacks the model, or is not at `KB_OLLAMA_URL` | Start Ollama; `ollama pull nomic-embed-text`. Search retries after a minute |
+| Letters show no status, and "cannot say whether … is still in effect" | The graph has not been built | `build_graph()` |
+| A quote is marked "From a letter DHCS has since replaced" | The best passage is in a letter no longer in effect, usually because its replacement is not indexed yet | Read the replacement named; Section 5.2 adds it |
 | A letter does not open; "This letter is not in the index yet" | DHCS lists it, but its PDF is not here | Section 5.2, step 3. The link opens it on the DHCS site meanwhile |
 | **Write a short answer** is not shown | Written answers are off | Chapter 4 |
 | "needs an API key" in Answer settings | No key for the chosen provider | Paste the key, or choose another provider |
@@ -331,12 +337,19 @@ Settings are read from `.env` in the project folder. Copy `.env.example` to
 | `KB_CHAT_PROVIDER` | `ollama` | Written answers: `ollama`, `openai`, `anthropic`, `google` or `azure` |
 | `KB_CHAT_MODEL` | (empty) | The model; empty turns the server's model off |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `AZURE_OPENAI_API_KEY` | | Keys for the server's model |
+| `GOOGLE_API_KEY` | | Accepted for Google when `GEMINI_API_KEY` is not set |
 | `AZURE_OPENAI_ENDPOINT` | | Azure OpenAI resource address |
-| `KB_ALLOW_OWN_MODEL` | `1` | `0` stops readers bringing their own provider and key |
+| `AZURE_OPENAI_API_VERSION` | `2024-10-21` | Azure OpenAI API version |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | An OpenAI-compatible endpoint for the server's model |
+| `KB_ALLOW_OWN_MODEL` | `1` | `0`, `false`, `no` or `off` stops readers bringing their own provider and key |
 | `KB_CHAT_REASONING` | `none` | Reasoning effort for local models |
 | `KB_EMBED_PROVIDER`, `KB_EMBED_MODEL` | `ollama`, `nomic-embed-text` | The embedder; changing it means rebuilding the index |
 | `KB_OLLAMA_URL` | `http://localhost:11434` | Where Ollama runs |
 | `KB_USE_BM25` | `1` | Keyword search alongside search by meaning |
+| `KB_GRAPH_SPREAD` | `0` | Weight of ranking by the citation graph (off as shipped; see the README's measurements) |
+| `KB_EMBED_BATCH` | `64` | Passages embedded per request while indexing |
+| `KB_PLAN_IN_CONTEXT` | `1` | Prefix each passage with its letter's number and title before embedding |
+| `KB_STORE` | `data/lhpc.ragnar.duckdb` | The index file, if kept elsewhere |
 | `KB_APL_MIRROR` | | A local folder of letter PDFs to copy instead of downloading |
 | `KB_APL_INBOX` | `data/inbox` | Where to save letters downloaded by hand |
 | `LHPC_DATA_DIR` | `data` | Where the index, graph and PDFs are kept |
@@ -347,8 +360,9 @@ Settings are read from `.env` in the project folder. Copy `.env.example` to
 | --- | --- |
 | APL | All Plan Letter: guidance DHCS issues to all Medi-Cal managed care plans |
 | Superseded | Replaced by a later letter. A superseded letter no longer applies, except to the period it covered |
+| Retired | Withdrawn by DHCS with no replacement named; DHCS marks these "RETIRED" in the title |
 | In force | Issued, and not yet superseded, on a given date |
 | MCP | Managed care plan |
 | Passage | A run of text from one page of a letter |
-| Embedder | The model that turns text into numbers, so that passages can be compared by meaning |
+| Embedding model | The model that turns text into numbers, so that passages can be compared by meaning |
 | Language model | The model that writes an optional summary. Not used for search |
