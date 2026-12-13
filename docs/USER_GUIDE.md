@@ -364,6 +364,7 @@ Settings are read from `.env` in the project folder. Copy `.env.example` to
 | `KB_OLLAMA_MODELS` | (all) | Names or name prefixes, comma-separated, of the Ollama models readers may pick for written answers |
 | `KB_USE_BM25` | `1` | Keyword search alongside search by meaning |
 | `KB_GRAPH_SPREAD` | `0` | Weight of ranking by the citation graph (off as shipped; see the README's measurements) |
+| `KB_GRAPH_TAU`, `KB_GRAPH_SLICE`, `KB_GRAPH_FORWARD` | `0` | Time in that graph ranking: links that weaken over the years, only letters in force at the question's date, activation forward in time only. Off; measured no better (`eval/graph`) |
 | `KB_EMBED_BATCH` | `64` | Passages embedded per request while indexing |
 | `KB_PLAN_IN_CONTEXT` | `1` | Prefix each passage with its letter's number and title before embedding |
 | `KB_STORE` | `data/lhpc.ragnar.duckdb` | The index file, if kept elsewhere |

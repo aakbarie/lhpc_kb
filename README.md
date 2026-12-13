@@ -63,18 +63,18 @@ the rows below the shipped one change one thing.
 | + passage BM25 | 0.54 | 0.78 | 0.83 | 0.66 |
 | + normalise | 0.56 | 0.78 | 0.83 | 0.67 |
 | + named letters pinned | 0.56 | 0.77 | 0.86 | 0.67 |
-| + currency and as-of | 0.63 | 0.79 | 0.87 | 0.72 |
-| **+ program map (shipped)** | **0.63** | **0.79** | **0.87** | **0.72** |
+| + currency and as-of | 0.63 | 0.80 | 0.88 | 0.73 |
+| **+ program map (shipped)** | **0.63** | **0.80** | **0.88** | **0.73** |
 | Before this change (title BM25 voting, k = 60, nomic only) | 0.41 | 0.60 | 0.80 | 0.53 |
-| Shipped, with title BM25 voting | 0.61 | 0.79 | 0.87 | 0.71 |
-| Shipped, fusion at k = 60 | 0.44 | 0.74 | 0.89 | 0.60 |
-| Shipped, nomic only (second model not pulled) | 0.54 | 0.74 | 0.83 | 0.65 |
-| Shipped, without passage BM25 | 0.63 | 0.79 | 0.86 | 0.71 |
-| Shipped, + nomic with its task prefixes | 0.64 | 0.77 | 0.88 | 0.72 |
+| Shipped, with title BM25 voting | 0.62 | 0.80 | 0.88 | 0.72 |
+| Shipped, fusion at k = 60 | 0.45 | 0.75 | 0.90 | 0.61 |
+| Shipped, nomic only (second model not pulled) | 0.55 | 0.75 | 0.84 | 0.66 |
+| Shipped, without passage BM25 | 0.63 | 0.80 | 0.87 | 0.72 |
+| Shipped, + nomic with its task prefixes | 0.64 | 0.78 | 0.89 | 0.73 |
 
 Counting other letters a judge found answer the question, the shipped
-search ranks one first 68% of the time and in the top three 82%. The
-response links the answer's page 61% of the time (49% before); the quote
+search ranks one first 68% of the time and in the top three 83%. The
+response links the answer's page 62% of the time (49% before); the quote
 comes from the right letter 63% of the time (41%), from the answer's page
 31% (21%), and holds the answer 21% (17%). Four of the 8 questions no
 letter answers are now declined, each because it names something the
@@ -89,7 +89,7 @@ answerable question on either set is.
 | Before this change | 0.95 | 0.95 | 0.96 | 0.97 |
 
 Median 330 to 370 ms per question on the development Mac (Apple silicon),
-493 ms at worst, with both embeddings computed locally. About 180 ms is
+under 500 ms at worst, with both embeddings computed locally. About 180 ms is
 choosing the quoted sentence, which embeds the candidate sentences; the
 ranking itself takes about 110 ms, most of it embedding the question twice.
 
@@ -111,11 +111,17 @@ What the numbers say:
   answer is among the candidates for 59% of questions, but no cheap way of
   choosing finds it more than about a quarter of the time. The quote box
   shows the best-matching sentence and its page, to be checked.
-- **Graph spreading did not help.** Personalised PageRank over the citation
-  and supersession graph never beat the shipped ranking. It is off; the
-  graph does its work through the currency rules.
+- **The graph works through the currency rules, not through spreading,
+  with or without time.** Personalised PageRank over the citation and
+  supersession links ranks 2 more harder-set questions first and none
+  fewer, too few to tell; giving it time (links that weaken over the years,
+  gains only for letters in force at the question's date, spreading forward
+  in time only) did no better. 27 of the 33 questions it misses have no
+  link to the letter ranked first, so spreading cannot reach them. It is
+  off; [eval/graph](eval/graph/README.md) has the measurements and the
+  switches to try again.
 
-To reproduce: `Rscript eval/run_eval.R` and `Rscript eval/run_eval.R --set hard`.
+To reproduce: `Rscript eval/run_eval.R`, `Rscript eval/run_eval.R --set hard`, and for the graph, `Rscript eval/graph/time_grid.R`.
 
 ## Run it
 

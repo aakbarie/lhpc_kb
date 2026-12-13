@@ -60,9 +60,14 @@ SEARCH_OPTS <- list(
   superseded_weight = 0.6,  # a later letter replaced it, and the question did not name it
   out_of_force_weight = 0.5,# as-of questions: not in force on the date asked about
   recency = 0.3,            # newest letters up to 30% above the oldest; a 1999 letter no one replaced rarely answers today's question
-  graph_spread = 0,         # personalised PageRank from the top letters: off, see README (measured no gain)
+  graph_spread = 0,         # personalised PageRank from the top letters: off, see eval/graph (2 of 102 won, too few to tell)
   graph_seeds = 5,
   graph_mode = "ppr",       # "ppr": raw activation; "lift": activation over global PageRank
+  # Time in the graph (eval/graph/README.md: none beat spreading without
+  # it). Each applies only with graph_spread > 0.
+  graph_tau = 0,            # years: a link between letters issued t years apart counts exp(-t / tau); 0 = every link alike
+  graph_slice = FALSE,      # only letters in force at the question's date (today, unless it names one) gain
+  graph_forward = FALSE,    # activation flows forward in time: from a letter to the later letters that cite or replace it
   graph_prior = 0,          # global PageRank (how cited a letter is)
   low_match = 0.42,         # best passage further than this: say nothing matched well
   use_as_of = TRUE,         # a question about a past date filters to letters issued by then
@@ -92,6 +97,9 @@ search_opts <- function(...) {
   o <- utils::modifyList(SEARCH_OPTS, list(...))
   if (nzchar(Sys.getenv("KB_USE_BM25"))) o$use_bm25 <- Sys.getenv("KB_USE_BM25") %in% c("1", "true", "TRUE")
   if (nzchar(Sys.getenv("KB_GRAPH_SPREAD"))) o$graph_spread <- as.numeric(Sys.getenv("KB_GRAPH_SPREAD"))
+  if (nzchar(Sys.getenv("KB_GRAPH_TAU"))) o$graph_tau <- as.numeric(Sys.getenv("KB_GRAPH_TAU"))
+  if (nzchar(Sys.getenv("KB_GRAPH_SLICE"))) o$graph_slice <- Sys.getenv("KB_GRAPH_SLICE") %in% c("1", "true", "TRUE")
+  if (nzchar(Sys.getenv("KB_GRAPH_FORWARD"))) o$graph_forward <- Sys.getenv("KB_GRAPH_FORWARD") %in% c("1", "true", "TRUE")
   o
 }
 
@@ -230,10 +238,24 @@ build_index <- function(cfg) {
   if (nrow(edges) && requireNamespace("igraph", quietly = TRUE)) {
     e <- edges[edges$source %in% letters$id & edges$target %in% letters$id &
                edges$source != edges$target, , drop = FALSE]
-    g <- igraph::graph_from_data_frame(e[, c("source", "target")], directed = FALSE,
-                                       vertices = data.frame(name = letters$id))
-    g <- igraph::simplify(g)
+    # Years between the two letters' issue dates, for links that weaken
+    # with time; a letter without a date is taken to be ten years off.
+    d <- as.Date(letters$issued[match(e$source, letters$id)]) - as.Date(letters$issued[match(e$target, letters$id)])
+    e$dt <- abs(as.numeric(d)) / 365.25
+    e$dt[is.na(e$dt)] <- 10
+    v <- data.frame(name = letters$id)
+    g <- igraph::graph_from_data_frame(e[, c("source", "target", "dt")], directed = FALSE, vertices = v)
+    g <- igraph::simplify(g, edge.attr.comb = list(dt = "min"))
     idx$graph <- g
+    # The same links pointing forward in time, from the earlier letter (the
+    # one cited or replaced) to the later one, for graph_forward. A link
+    # between letters of the same date points both ways.
+    later <- !is.na(d) & d < 0
+    fw <- data.frame(from = ifelse(later, e$source, e$target), to = ifelse(later, e$target, e$source), dt = e$dt)
+    same <- is.na(d) | d == 0
+    fw <- rbind(fw, data.frame(from = e$source[same], to = e$target[same], dt = e$dt[same]))
+    gf <- igraph::graph_from_data_frame(fw, directed = TRUE, vertices = v)
+    idx$graph_fwd <- igraph::simplify(gf, edge.attr.comb = list(dt = "min"))
     pr <- igraph::page_rank(g, damping = 0.85)$vector
     idx$prior_raw <- pr
     idx$prior <- pr / max(pr)
@@ -544,13 +566,26 @@ loose_ids <- function(q, known_ids) {
 #' The date range a question asks about: "in 2019" is the year, "in mid-2020"
 #' or "as of March 1, 2021" one day. NULL when it names no date, or one
 #' recent enough to mean now. Ported from apl_agent.
-question_as_of <- function(q, today = Sys.Date()) {
+question_as_of <- function(q, today = Sys.Date(), first = TRUE) {
   day <- function(y, m, d) as.Date(sprintf("%s-%02d-%02d", y, as.integer(m), as.integer(d)))
   months <- paste(month.name, collapse = "|")
-  find <- function(rx) regmatches(q, regexec(rx, q, perl = TRUE))[[1]]
-  iso <- find("\\b((?:19|20)\\d{2})-(\\d{2})-(\\d{2})\\b")
-  dated <- find(sprintf("(?i)\\b(?:as of|in|on|during|by)\\s+(%s)\\s+(?:(\\d{1,2}),?\\s+)?((?:19|20)\\d{2})\\b", months))
-  year <- find("(?i)\\b(?:as of|in|during|by)\\s+(?:the\\s+)?(?:(early|mid|late)[- ]?)?((?:19|20)\\d{2})\\b(?!\\s*[-–/]\\s*\\d)")
+  at <- c(iso = NA, dated = NA, year = NA)
+  find <- function(rx, key) {
+    m <- regexec(rx, q, perl = TRUE)
+    if (m[[1]][1] > 0) at[key] <<- m[[1]][1]
+    regmatches(q, m)[[1]]
+  }
+  iso <- find("\\b((?:19|20)\\d{2})-(\\d{2})-(\\d{2})\\b", "iso")
+  dated <- find(sprintf("(?i)\\b(?:as of|in|on|during|by)\\s+(%s)\\s+(?:(\\d{1,2}),?\\s+)?((?:19|20)\\d{2})\\b", months), "dated")
+  year <- find("(?i)\\b(?:as of|in|during|by)\\s+(?:the\\s+)?(?:(early|mid|late)[- ]?)?((?:19|20)\\d{2})\\b(?!\\s*[-–/]\\s*\\d)", "year")
+  # A question that names two dates frames itself with the first: "in 2010,
+  # what was due ... after the report that went out in October 2009?" asks
+  # about 2010. Without `first`, a fuller date always won.
+  if (first && sum(!is.na(at)) > 1) {
+    keep <- names(which.min(at))
+    if (keep != "iso") iso <- character()
+    if (keep != "dated") dated <- character()
+  }
   out <- if (length(iso)) {
     rep(day(iso[2], iso[3], iso[4]), 2)
   } else if (length(dated)) {
@@ -776,17 +811,23 @@ add_scores <- function(acc, s, w) {
 #' non-seed letter is 1. Spreading activation in one call: activation starts
 #' at the seeds in proportion to their scores and flows along citation and
 #' supersession links, decaying at each hop (damping 0.85).
-spread_activation <- function(idx, seeds, mode = "lift") {
-  g <- idx$graph
+spread_activation <- function(idx, seeds, mode = "lift", tau = 0, forward = FALSE) {
+  g <- if (isTRUE(forward) && !is.null(idx$graph_fwd)) idx$graph_fwd else idx$graph
   seeds <- seeds[names(seeds) %in% igraph::V(g)$name & seeds > 0]
   if (!length(seeds)) return(NULL)
+  w <- if (tau > 0) exp(-igraph::E(g)$dt / tau) else NULL
   p <- stats::setNames(numeric(igraph::vcount(g)), igraph::V(g)$name)
   p[names(seeds)] <- seeds / sum(seeds)
-  pr <- igraph::page_rank(g, personalized = p, damping = 0.85)$vector
+  pr <- igraph::page_rank(g, personalized = p, damping = 0.85, weights = w)$vector
   # Raw personalised PageRank favours hubs: a letter cited by a hundred
   # others collects activation from any seed. Dividing by its global
-  # PageRank keeps what is specific to THIS question's neighbourhood.
-  if (identical(mode, "lift")) pr <- pr / pmax(idx$prior_raw[names(pr)], 1e-9)
+  # PageRank, on the same links, keeps what is specific to THIS question's
+  # neighbourhood.
+  if (identical(mode, "lift")) {
+    glob <- if (is.null(w) && identical(g, idx$graph)) idx$prior_raw[names(pr)]
+            else igraph::page_rank(g, damping = 0.85, weights = w)$vector
+    pr <- pr / pmax(glob, 1e-9)
+  }
   pr / max(pr)
 }
 
@@ -1052,7 +1093,7 @@ search_letters <- function(question, idx = apl_index(), k = 8, opts = search_opt
   named <- unique(c(named_ids(q), loose_ids(q, L$id)))
   known <- intersect(named, L$id)
   unknown <- setdiff(named, L$id)
-  as_of <- if (isTRUE(opts$use_as_of)) question_as_of(q) else NULL
+  as_of <- if (isTRUE(opts$use_as_of)) question_as_of(q, first = !isFALSE(opts$as_of_first)) else NULL
   intent <- question_intent(q, known)
   norm <- if (isTRUE(opts$normalize)) normalize_question(q, idx) else list(text = q, changes = character())
   res[c("named", "unknown", "as_of", "intent")] <- list(known, unknown, as_of, intent)
@@ -1145,9 +1186,17 @@ search_letters <- function(question, idx = apl_index(), k = 8, opts = search_opt
   }
   if (!is.null(idx$graph) && opts$graph_spread > 0 && length(acc)) {
     seeds <- utils::head(sort(acc, decreasing = TRUE), opts$graph_seeds)
-    act <- spread_activation(idx, seeds, opts$graph_mode)
+    act <- spread_activation(idx, seeds, opts$graph_mode, opts$graph_tau, opts$graph_forward)
     if (!is.null(act)) {
       a <- act[names(acc)]; a[is.na(a)] <- 0
+      if (isTRUE(opts$graph_slice)) {
+        # As in the currency rule: a letter whose replacement is not in the
+        # index yet is still the best text there is.
+        live <- if (is.null(as_of)) !(names(acc) %in% idx$replaced_searchable |
+                                      names(acc) %in% idx$letters$id[idx$letters$status == "retired"])
+                else in_force(idx, names(acc), as_of)
+        a[!live] <- 0
+      }
       acc <- acc * (1 + opts$graph_spread * a)
     }
   }

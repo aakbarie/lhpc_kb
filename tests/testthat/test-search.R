@@ -16,6 +16,10 @@ test_that("a past date in the question becomes a date range", {
   expect_equal(question_as_of("In mid-2020, which letter applied?", today), as.Date(c("2020-07-01", "2020-07-01")))
   expect_null(question_as_of("What are the doula requirements?", today))
   expect_null(question_as_of("What changed in 2026?", today))          # recent enough to mean now
+  # Two dates: the question is framed by the first, not by the fuller one.
+  q <- "in 2010, what was due after the report that went to the legislature in October 2009?"
+  expect_equal(question_as_of(q, today), as.Date(c("2010-01-01", "2010-12-31")))
+  expect_equal(question_as_of(q, today, first = FALSE), as.Date(c("2009-10-01", "2009-10-31")))
 })
 
 test_that("the kind of question is recognised", {
@@ -195,6 +199,26 @@ test_that("a letter opens only from dhcs.ca.gov, over https", {
   expect_null(dhcs_url("javascript:alert(1)"))
   expect_null(dhcs_url(NA_character_))
   expect_null(dhcs_url(""))
+})
+
+test_that("spreading over the graph can weigh links by time and run forward in time", {
+  skip_if_not_installed("igraph")
+  # A cites B (two years earlier) and C (ten years earlier); D cites A.
+  L <- data.frame(id = c("A", "B", "C", "D"), issued = c("2020-01-01", "2018-01-01", "2010-01-01", "2022-01-01"))
+  e <- data.frame(source = c("A", "A", "D"), target = c("B", "C", "A"), dt = c(2, 10, 2))
+  g <- igraph::simplify(igraph::graph_from_data_frame(e, directed = FALSE, vertices = data.frame(name = L$id)),
+                        edge.attr.comb = list(dt = "min"))
+  fw <- igraph::graph_from_data_frame(data.frame(from = c("B", "C", "A"), to = c("A", "A", "D"), dt = c(2, 10, 2)),
+                                      directed = TRUE, vertices = data.frame(name = L$id))
+  idx <- list(graph = g, graph_fwd = fw, prior_raw = igraph::page_rank(g)$vector)
+  seeds <- c(A = 1)
+  flat <- spread_activation(idx, seeds, mode = "ppr")
+  timed <- spread_activation(idx, seeds, mode = "ppr", tau = 2)
+  expect_equal(unname(flat["B"]), unname(flat["C"]))           # without time, both neighbours alike
+  expect_gt(timed["B"], timed["C"])                            # with it, the nearer in time gains more
+  fwd <- spread_activation(idx, c(B = 1), mode = "ppr", forward = TRUE)
+  expect_gt(fwd["D"], 0)                                       # forward: on to the later letter that cites it
+  expect_equal(unname(fwd["C"]), 0)                            # never back to an earlier one
 })
 
 test_that("a flattened table is not quoted as a sentence", {

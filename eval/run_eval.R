@@ -98,7 +98,7 @@ configs <- list(
   "+ currency and as-of"     = step(vector_lanes = both, use_bm25 = TRUE, normalize = TRUE, pins = TRUE,
                                     superseded_weight = 0.6, recency = 0.3, use_as_of = TRUE),
   "+ program map (shipped)"  = search_opts(excerpt = FALSE),
-  "  before (titles, k 60, nomic only)" = search_opts(w_title = 1, k_rrf = 60, vector_lanes = "main", excerpt = FALSE),
+  "  before (titles, k 60, nomic only)" = search_opts(w_title = 1, k_rrf = 60, vector_lanes = "main", as_of_first = FALSE, excerpt = FALSE),
   "  with title BM25"        = search_opts(w_title = 1, excerpt = FALSE),
   "  fusion k 60"            = search_opts(k_rrf = 60, excerpt = FALSE),
   "  nomic only"             = search_opts(vector_lanes = "main", excerpt = FALSE),

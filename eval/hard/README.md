@@ -69,10 +69,10 @@ letters never mention:
 | Measure | Before | After |
 | --- | --- | --- |
 | Right letter first (strict / lenient) | 0.41 / 0.45 | 0.63 / 0.68 |
-| Right letter in the first three (strict / lenient) | 0.60 / 0.66 | 0.79 / 0.82 |
-| Right letter in the first eight | 0.80 | 0.87 |
-| MRR (strict / lenient) | 0.53 / 0.57 | 0.72 / 0.76 |
-| Answer's page linked | 0.49 | 0.61 |
+| Right letter in the first three (strict / lenient) | 0.60 / 0.66 | 0.80 / 0.83 |
+| Right letter in the first eight | 0.80 | 0.88 |
+| MRR (strict / lenient) | 0.53 / 0.57 | 0.73 / 0.76 |
+| Answer's page linked | 0.49 | 0.62 |
 | Quote from the right letter / page / holds the answer | 0.41 / 0.21 / 0.17 | 0.63 / 0.31 / 0.21 |
 | Unanswerable questions declined | 0 of 8 | 4 of 8 |
 | Answerable questions wrongly declined | 0 of 102 | 0 of 102 |
