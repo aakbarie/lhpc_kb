@@ -16,6 +16,10 @@ test_that("a past date in the question becomes a date range", {
   expect_equal(question_as_of("In mid-2020, which letter applied?", today), as.Date(c("2020-07-01", "2020-07-01")))
   expect_null(question_as_of("What are the doula requirements?", today))
   expect_null(question_as_of("What changed in 2026?", today))          # recent enough to mean now
+  # Two dates: the question is framed by the first, not by the fuller one.
+  q <- "in 2010, what was due after the report that went to the legislature in October 2009?"
+  expect_equal(question_as_of(q, today), as.Date(c("2010-01-01", "2010-12-31")))
+  expect_equal(question_as_of(q, today, first = FALSE), as.Date(c("2009-10-01", "2009-10-31")))
 })
 
 test_that("the kind of question is recognised", {
@@ -126,6 +130,32 @@ test_that("highlighting never re-marks its own tags or splits an entity", {
   expect_match(highlight("<script>x</script>", "script", around = FALSE), "&lt;", fixed = TRUE)
 })
 
+test_that("Ollama's model list says so when the server is not answering", {
+  cfg <- kb_config(); cfg$ollama_base_url <- "http://127.0.0.1:9"
+  om <- ollama_models(cfg, refresh = TRUE)
+  expect_false(om$ok)
+  expect_equal(nrow(om$models), 0)
+  expect_match(om$detail, "not answering")
+})
+
+test_that("Ollama's model list holds only models that can write, within the allowlist", {
+  cfg <- kb_config()
+  om <- ollama_models(cfg, refresh = TRUE)
+  skip_if_not(om$ok, "Ollama is not running")
+  expect_false(any(grepl("embed", om$models$name)))
+  skip_if(nrow(om$models) == 0, "no writing model pulled")
+  first <- om$models$name[1]
+  withr::local_envvar(KB_OLLAMA_MODELS = sub(":.*$", "", first))
+  om2 <- ollama_models(cfg, refresh = TRUE)
+  expect_true(all(startsWith(om2$models$name, sub(":.*$", "", first))))
+  # A reader cannot save a model outside the list by sending its name.
+  other <- setdiff(om$models$name, om2$models$name)
+  skip_if(!length(other), "only one writing model pulled")
+  st <- kb_chat_status(cfg, list(provider = "ollama", model = other[1], key = "", source = "reader"))
+  expect_false(st$ok)
+  expect_true(kb_chat_status(cfg, list(provider = "ollama", model = first, key = "", source = "reader"))$ok)
+})
+
 test_that("a reader's Azure endpoint must be an Azure OpenAI address", {
   expect_true(azure_endpoint_ok("https://res.openai.azure.com"))
   expect_false(azure_endpoint_ok("http://res.openai.azure.com"))
@@ -145,6 +175,75 @@ test_that("DHCS title clutter is removed, nested parentheses included", {
                "Requirements for Reporting Managed Care Program Data")
   expect_equal(clean_title("APL 21-011: Grievance and Appeals Requirements (Supersedes APL 17-006) APL 21-011 Member Notices: Notice of Action"),
                "Grievance and Appeals Requirements")
+})
+
+test_that("names the letters never use are found, and only names", {
+  idx <- list(words = c("medi-cal", "texas", "plus", "star", "service", "viagra", "kaiser", "calaim"))
+  expect_equal(unknown_names("TRICARE referral rules for military families", idx), "TRICARE")
+  expect_equal(unknown_names("referral rules under TRICARE and OSHA", idx), c("TRICARE", "OSHA"))
+  expect_equal(unknown_names("Texas STAR+PLUS service coordination", idx), "STAR+PLUS")  # joined: missing as a whole
+  expect_length(unknown_names("Nobody picked it up. We're not sure where it is", idx), 0)  # starts a sentence
+  expect_equal(unknown_names("Is it covered in Oregon?", idx), "Oregon")                    # mid-sentence
+  expect_length(unknown_names("limits on Viagra-type drugs for Kaiser members", idx), 0)   # the name part is there
+  expect_equal(unknown_names("limits on Cialis-type drugs", idx), "Cialis")
+  expect_length(unknown_names("what does calaim say about texas", idx), 0)                  # lower case: not a name
+  expect_length(unknown_names("anything at all", list(words = character())), 0)           # no word list: no claim
+})
+
+test_that("a letter opens only from dhcs.ca.gov, over https", {
+  expect_equal(dhcs_url("http://www.dhcs.ca.gov/formsandpubs/Documents/MMCDAPLsandPolicyLetters/APL2005/MMCDAPL05005.pdf"),
+               "https://www.dhcs.ca.gov/formsandpubs/Documents/MMCDAPLsandPolicyLetters/APL2005/MMCDAPL05005.pdf")
+  expect_equal(dhcs_url("https://dhcs.ca.gov/file/apl-20-011-eo-revision-pdf/"), "https://dhcs.ca.gov/file/apl-20-011-eo-revision-pdf/")
+  expect_null(dhcs_url("https://www.dhcs.ca.gov.example.com/APL.pdf"))
+  expect_null(dhcs_url("https://web.archive.org/web/2024/https://www.dhcs.ca.gov/x.pdf"))
+  expect_null(dhcs_url("javascript:alert(1)"))
+  expect_null(dhcs_url(NA_character_))
+  expect_null(dhcs_url(""))
+})
+
+test_that("spreading over the graph can weigh links by time and run forward in time", {
+  skip_if_not_installed("igraph")
+  # A cites B (two years earlier) and C (ten years earlier); D cites A.
+  L <- data.frame(id = c("A", "B", "C", "D"), issued = c("2020-01-01", "2018-01-01", "2010-01-01", "2022-01-01"))
+  e <- data.frame(source = c("A", "A", "D"), target = c("B", "C", "A"), dt = c(2, 10, 2))
+  g <- igraph::simplify(igraph::graph_from_data_frame(e, directed = FALSE, vertices = data.frame(name = L$id)),
+                        edge.attr.comb = list(dt = "min"))
+  fw <- igraph::graph_from_data_frame(data.frame(from = c("B", "C", "A"), to = c("A", "A", "D"), dt = c(2, 10, 2)),
+                                      directed = TRUE, vertices = data.frame(name = L$id))
+  idx <- list(graph = g, graph_fwd = fw, prior_raw = igraph::page_rank(g)$vector)
+  seeds <- c(A = 1)
+  flat <- spread_activation(idx, seeds, mode = "ppr")
+  timed <- spread_activation(idx, seeds, mode = "ppr", tau = 2)
+  expect_equal(unname(flat["B"]), unname(flat["C"]))           # without time, both neighbours alike
+  expect_gt(timed["B"], timed["C"])                            # with it, the nearer in time gains more
+  fwd <- spread_activation(idx, c(B = 1), mode = "ppr", forward = TRUE)
+  expect_gt(fwd["D"], 0)                                       # forward: on to the later letter that cites it
+  expect_equal(unname(fwd["C"]), 0)                            # never back to an earlier one
+})
+
+test_that("a flattened table is not quoted as a sentence", {
+  expect_true(tableish(paste("Timely Access Standards 15 Provider Type Appointment Type Timely Access Standard 16",
+    "PCP/Specialist Urgent Care appointment, no 48 hours Prior Authorization PCP/Specialist Urgent Care appointment,",
+    "96 hours requiring Prior Authorization Non-Physician Mental Health Care or SUD Provider 17 Dental 18")))
+  expect_false(tableish(paste("For urgent requests, the MCP must make its decision and notify the Member and the",
+    "provider as expeditiously as the Member's health condition requires, and no later than 72 hours after",
+    "receipt of the request for services, with a possible extension of up to 14 calendar days.")))
+  expect_false(tableish("Short heading text"))
+  expect_false(tableish("12 34 56"))
+})
+
+test_that("a second lane is searched only when it matches the index and the model", {
+  dir <- withr::local_tempdir()
+  cfg <- list(store_path = file.path(dir, "index.duckdb"), embed_model_2 = "gemma-x")
+  writeLines("index", cfg$store_path)
+  expect_false(lane_fresh(cfg, "gemma")$ok)                                  # not built
+  meta <- list(model = "gemma-x", prefix = "", passages = 10, dims = 4,
+               store_mtime = as.numeric(file.mtime(cfg$store_path)), built = "now")
+  expect_true(lane_fresh(cfg, "gemma", meta)$ok)
+  expect_match(lane_fresh(cfg, "gemma", utils::modifyList(meta, list(model = "other")))$detail, "built with other")
+  expect_match(lane_fresh(cfg, "gemma", utils::modifyList(meta, list(store_mtime = meta$store_mtime - 3600)))$detail,
+               "older than the index")
+  expect_false(lane_fresh(utils::modifyList(cfg, list(embed_model_2 = "none")), "gemma", meta)$ok)
 })
 
 # --- on the built index ---------------------------------------------------------
@@ -213,3 +312,23 @@ test_that("a quote is cited at the page it is on", {
   e <- search_letters("Is APL 22-008 still in effect?", idx)$excerpt
   expect_equal(e$page, 15L)
 })
+
+test_that("a question about another state's program says the letters never mention it", {
+  idx <- idx_or_skip()
+  r <- search_letters("TRICARE referral rules for military families", idx)
+  expect_equal(r$absent, "TRICARE")
+  expect_match(paste(r$statement, collapse = " "), "The letters never mention TRICARE")
+  expect_null(r$excerpt)                       # no quote that looks like an answer
+  expect_gt(nrow(r$letters), 0)                # the closest letters are still shown
+  r2 <- search_letters("Who qualifies for Enhanced Care Management?", idx)
+  expect_length(r2$absent, 0)
+})
+
+test_that("an as-of question's quote is not discounted for a letter in force on that date", {
+  idx <- idx_or_skip()
+  r <- search_letters("In 2019, which letter covered continuity of care for members transitioning into managed care?", idx)
+  skip_if(is.null(r$excerpt), "no quote")
+  # The quote is taken from a letter in force in 2019, whatever its status today.
+  expect_true(in_force(idx, r$excerpt$id, r$as_of))
+})
+

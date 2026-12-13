@@ -47,6 +47,12 @@ kb_config <- function() {
   paths <- kb_paths()
   list(
     pdf_dir    = paths$pdf,
+    # Where a letter opens when a reader selects it. "dhcs": DHCS's own copy,
+    # framed beside the results, so a reader always sees the letter as DHCS
+    # publishes it and the server need not keep the PDFs once the index is
+    # built. "local": the copy in pdf_dir, for a server that cannot reach
+    # dhcs.ca.gov or a browser that will not frame it.
+    viewer     = env_chr("KB_VIEWER", "dhcs"),
     catalog    = paths$catalog,
     store_path = env_chr("KB_STORE", file.path(dirname(paths$catalog),
                                                "lhpc.ragnar.duckdb")),
@@ -85,6 +91,9 @@ kb_config <- function() {
     embed_provider  = env_chr("KB_EMBED_PROVIDER", "ollama"),
     embed_model     = env_chr("KB_EMBED_MODEL", ""),      # "" -> provider default
     embed_batch     = env_num("KB_EMBED_BATCH", 64),
+    # A second embedding model, searched alongside the first (R/lanes.R).
+    # "none" switches it off. Ollama only.
+    embed_model_2   = env_chr("KB_EMBED_MODEL_2", "embeddinggemma-2:270m-nvfp4-text"),
     openai_base_url = env_chr("OPENAI_BASE_URL", "https://api.openai.com/v1"),
     ollama_base_url = env_chr("KB_OLLAMA_URL", "http://localhost:11434"),
     azure_endpoint     = env_chr("AZURE_OPENAI_ENDPOINT", ""),
@@ -197,6 +206,9 @@ kb_chat_status <- function(cfg = kb_config(), llm = server_llm(cfg)) {
       return(list(ok = FALSE, detail = paste("Ollama is not answering at", cfg$ollama_base_url)))
     have <- vapply(tags$models, function(m) m$name %||% "", "")
     want <- llm$model
+    # A reader picks from the list Answer settings shows; a name sent around
+    # it is held to the same KB_OLLAMA_MODELS list.
+    if (reader) have <- have[ollama_allowed(have)]
     if (!want %in% have && !paste0(want, ":latest") %in% have)
       return(list(ok = FALSE, detail = if (reader) sprintf("This server has no model called %s.", want)
                                        else sprintf("model %s is not pulled (ollama pull %s)", want, want)))
@@ -222,6 +234,56 @@ kb_chat_status <- function(cfg = kb_config(), llm = server_llm(cfg)) {
     return(list(ok = FALSE, detail = "The endpoint must be an Azure OpenAI address, such as https://<resource>.openai.azure.com."))
   list(ok = TRUE, detail = llm_label(llm))
 }
+
+#' The models this server's Ollama has that can write answers, for the
+#' reader to choose from. Embedding models and other models without the
+#' "completion" capability are left out; so is anything KB_OLLAMA_MODELS
+#' (comma-separated names or name prefixes, optional) does not list. Asked
+#' at most once a minute. Returns list(ok, url, models = data.frame(name,
+#' label)), or ok = FALSE with a detail when Ollama is not answering.
+#' Whether each Ollama model name is on the KB_OLLAMA_MODELS list (names or
+#' name prefixes, comma-separated). No list: every model is.
+ollama_allowed <- function(names) {
+  allow <- trimws(strsplit(Sys.getenv("KB_OLLAMA_MODELS"), ",")[[1]])
+  allow <- allow[nzchar(allow)]
+  if (!length(allow)) return(rep(TRUE, length(names)))
+  vapply(names, function(n) any(startsWith(n, allow)), TRUE, USE.NAMES = FALSE)
+}
+
+ollama_models <- function(cfg = kb_config(), refresh = FALSE) {
+  if (!refresh && !is.null(.ollama_cache$at) && difftime(Sys.time(), .ollama_cache$at, units = "secs") < 60 &&
+      identical(.ollama_cache$url, cfg$ollama_base_url)) return(.ollama_cache$value)
+  base <- sub("/+$", "", cfg$ollama_base_url)
+  call <- function(path, body = NULL) tryCatch({
+    r <- httr2::request(paste0(base, path)) |> httr2::req_timeout(3)
+    if (!is.null(body)) r <- httr2::req_body_json(r, body)
+    httr2::resp_body_json(httr2::req_perform(r))
+  }, error = function(e) NULL)
+  tags <- call("/api/tags")
+  value <- if (is.null(tags)) {
+    list(ok = FALSE, url = base, models = data.frame(name = character(), label = character()),
+         detail = sprintf("Ollama is not answering at %s.", base))
+  } else {
+    names <- vapply(tags$models, function(m) m$name %||% "", "")
+    names <- names[ollama_allowed(names)]
+    rows <- lapply(names, function(n) {
+      info <- call("/api/show", list(model = n))
+      caps <- unlist(info$capabilities)
+      if (is.null(info) || !"completion" %in% caps) return(NULL)
+      size <- info$details$parameter_size %||% ""
+      if (!nzchar(size) && is.numeric(info$model_info[["general.parameter_count"]]))
+        size <- sprintf("%.1fB", info$model_info[["general.parameter_count"]] / 1e9)
+      data.frame(name = n, label = if (nzchar(size)) sprintf("%s (%s)", sub(":latest$", "", n), size) else sub(":latest$", "", n))
+    })
+    m <- do.call(rbind, rows) %||% data.frame(name = character(), label = character())
+    list(ok = TRUE, url = base, models = m,
+         detail = if (nrow(m)) sprintf("%d model%s on the Ollama server at %s.", nrow(m), if (nrow(m) == 1) "" else "s", base)
+                  else sprintf("The Ollama server at %s has no model that can write answers. Pull one, for example: ollama pull qwen3:4b", base))
+  }
+  .ollama_cache$at <- Sys.time(); .ollama_cache$url <- cfg$ollama_base_url; .ollama_cache$value <- value
+  value
+}
+.ollama_cache <- new.env()
 
 #' A reader's Azure endpoint: https, on an Azure OpenAI host. The server
 #' calls it, so an address inside the operator's network must not pass.

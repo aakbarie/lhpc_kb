@@ -23,7 +23,7 @@ local({
   d <- normalizePath(getwd(), winslash = "/")
   while (!file.exists(file.path(d, "plans", "registry.yml")) && dirname(d) != d)
     d <- dirname(d)
-  for (f in c("fetch_common.R", "config.R")) source(file.path(d, "R", f))
+  for (f in c("fetch_common.R", "config.R", "lanes.R")) source(file.path(d, "R", f))
 })
 
 kb_data_dir <- function() dirname(kb_paths()$catalog)
@@ -100,6 +100,16 @@ kb_readiness <- function(cfg = kb_config()) {
     "Search matches on words only, so questions worded differently from the letters find less.",
     sprintf("Install and start Ollama (https://ollama.com), then: ollama pull nomic-embed-text. It is expected at %s; set KB_OLLAMA_URL if it runs elsewhere.", cfg$ollama_base_url))
 
+  # --- the second embedding model (optional) --------------------------------
+  model2 <- lane_model(cfg, "gemma")
+  if (nzchar(model2)) {
+    lf <- lane_fresh(cfg, "gemma")
+    rows$lane <- readiness_row("lane", "Second embedding model (optional)",
+      if (lf$ok) "ok" else "optional", lf$detail,
+      "Search uses one embedding model instead of two, and finds the right letter first less often (0.54 against 0.63 on the harder question set).",
+      sprintf("ollama pull %s  then  Rscript -e 'source(\"R/lanes.R\"); build_lane(\"gemma\")'  (about 15 minutes on a laptop; ingest_all() keeps it current after that)", model2))
+  }
+
   # --- the graph ------------------------------------------------------------
   gp <- file.path(data_dir, "lhpc_graph.duckdb")
   g <- duck_count(gp, "SELECT (SELECT count(*) FROM nodes) AS nodes,
@@ -120,11 +130,16 @@ kb_readiness <- function(cfg = kb_config()) {
   pdfs <- if (dir.exists(file.path(cfg$pdf_dir, "dhcs_apl")))
     list.files(file.path(cfg$pdf_dir, "dhcs_apl"), pattern = "\\.pdf$", ignore.case = TRUE)
   else character()
+  # With the default viewer, letters open from dhcs.ca.gov and the PDFs are
+  # only read when the index is built or refreshed.
+  local_viewer <- identical(cfg$viewer, "local")
   rows$pdfs <- readiness_row("pdfs", "Letter PDFs",
-    if (length(pdfs)) "ok" else "missing",
-    if (length(pdfs)) sprintf("%s PDFs", format(length(pdfs), big.mark = ","))
-    else paste0(shown(file.path(cfg$pdf_dir, "dhcs_apl")), "/ is empty"),
-    "Results cannot open the letter at the cited page.",
+    if (length(pdfs)) "ok" else if (local_viewer) "missing" else "optional",
+    paste0(if (length(pdfs)) sprintf("%s PDFs", format(length(pdfs), big.mark = ","))
+           else paste0(shown(file.path(cfg$pdf_dir, "dhcs_apl")), "/ is empty"),
+           if (local_viewer) "; letters open from this server" else "; letters open from the DHCS site"),
+    if (local_viewer) "Results cannot open the letter at the cited page (KB_VIEWER=local)."
+    else "The index cannot be built or refreshed here. Reading is unaffected: letters open from the DHCS site.",
     "Rscript -e 'source(\"R/fetch.R\"); fetch_all(\"dhcs_apl\")'")
 
   # --- currency: letters DHCS lists that the index does not have -------------

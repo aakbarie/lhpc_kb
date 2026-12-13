@@ -38,8 +38,8 @@ managed care plans. For each question it returns:
 
 - a **statement**, when the question has a definite answer, such as whether
   a letter is still in force;
-- the **passage** that answers the question best, in DHCS's own words, with
-  its letter and page;
+- the **passage** from the first letter that best matches the question, in
+  DHCS's own words, with its page (read the page to confirm it answers);
 - the **letters** that bear on the question, each marked current or
   superseded, with the pages worth reading.
 
@@ -131,7 +131,7 @@ letters use.
 | | |
 | --- | --- |
 | ❶ | **Statement.** The direct answer, from the letter catalog and the supersession record |
-| ❷ | **Passage.** The sentence that best answers the question, with its letter and page. Select the citation to open the letter at that page |
+| ❷ | **Passage.** The sentence that best matches the question, with its letter and page. Select the citation to open the letter at that page |
 | ❸ | **Current.** This letter is in force |
 | ❹ | **Superseded by.** This letter has been replaced, and by which letter |
 | ❺ | **Pages.** Other pages of the letter that match the question |
@@ -142,8 +142,9 @@ and the letter you named follows it, marked superseded.
 ### 3.3 Questions about a requirement
 
 For a question about a requirement, there is usually no statement. The
-response opens with the passage that answers it best, and the words of your
-question are highlighted.
+response opens with the passage from the first letter that best matches the
+question, and the words of your question are highlighted. It is the closest
+sentence, not always the answer: open the page to read it in place.
 
 ![Figure 3-2. The response to a question about a requirement](images/fig-3-2-content-answer.png)
 
@@ -158,8 +159,11 @@ question are highlighted.
 ### 3.4 Opening a letter
 
 Select any letter number, citation or page number. The letter opens beside
-the results at that page (Figure 3-3). Select another page number to move
-within it, or another letter to switch.
+the results at that page (Figure 3-3). It is DHCS's own copy, loaded from the
+DHCS website, so it takes a few seconds and is always the letter as DHCS
+publishes it. Select another page number to move within it, or another
+letter to switch. If DHCS asks you to confirm you are a person, do it in the
+frame, or select **Open on DHCS**.
 
 ![Figure 3-3. A letter open beside the results](images/fig-3-3-viewer.png)
 
@@ -168,8 +172,8 @@ within it, or another letter to switch.
 | | |
 | --- | --- |
 | ❶ | The letter and its title |
-| ❷ | **New tab** opens the same page in a browser tab. **DHCS original** opens the letter on the DHCS website |
-| ❸ | The letter, at the cited page |
+| ❷ | **Open on DHCS** opens the same page on the DHCS website, in a new tab |
+| ❸ | The letter, from the DHCS website, at the cited page |
 
 To close the letter, select **×** or press **Esc**. To open a letter in a
 new tab directly, hold **Ctrl** (Windows) or **⌘** (Mac) as you select it.
@@ -211,7 +215,16 @@ http://127.0.0.1:8130/?q=doula+services
 
 If no passage is a close match, the response says "No letter speaks to this
 directly." The letters listed are the nearest, but may not answer the
-question. Try:
+question.
+
+If the question names something the letters never mention, such as another
+state's program ("STAR+PLUS") or another agency ("OSHA"), the response says
+so: "The letters never mention OSHA, so they may not cover this." The
+nearest letters are still listed, without a quoted passage. DHCS All Plan
+Letters cover Medi-Cal managed care only; Medicare, private insurance and
+employment rules are outside them.
+
+Either way, try:
 
 - naming the program or benefit ("Community Supports", not "extra
   services");
@@ -238,6 +251,7 @@ Select **Answer settings** at the top of the page.
 | ❶ | **Off: search only**, **This server's model** (if the administrator set one up), or **My own provider and key** |
 | ❷ | **Provider:** Ollama (on the server), OpenAI, Anthropic, Google Gemini or Microsoft Azure OpenAI |
 | ❸ | **API key** for that provider. It is never shown again after you save |
+| | With **Ollama**, choose from the models installed on the server; **Check the server again** refreshes the list |
 | ❹ | What happens to your key and your question |
 
 Select **Save**. APL Search checks the settings before it accepts them; if
@@ -282,8 +296,9 @@ Select **Status** to see each component and what its absence costs.
 | --- | --- | --- |
 | Search index | Search | `fetch_all("dhcs_apl")`, then `ingest_all()` |
 | Embedding model | Search by meaning | Ollama with `nomic-embed-text` |
+| Second embedding model (optional) | Ranking the right letter first more often | `ollama pull embeddinggemma-2:270m-nvfp4-text`; `ingest_all()` builds and updates it |
 | Letter graph | Current, superseded and retired status; replacements | `build_graph()` |
-| Letter PDFs | Opening letters | `fetch_all("dhcs_apl")` |
+| Letter PDFs | Building and refreshing the index (letters open from the DHCS site) | `fetch_all("dhcs_apl")` |
 | Newest letters | Searching the newest guidance | see 5.2 |
 | Language model | Written answers (optional) | `.env` settings |
 
@@ -345,12 +360,16 @@ Settings are read from `.env` in the project folder. Copy `.env.example` to
 | `KB_CHAT_REASONING` | `none` | Reasoning effort for local models |
 | `KB_EMBED_PROVIDER`, `KB_EMBED_MODEL` | `ollama`, `nomic-embed-text` | The embedder; changing it means rebuilding the index |
 | `KB_OLLAMA_URL` | `http://localhost:11434` | Where Ollama runs |
+| `KB_EMBED_MODEL_2` | `embeddinggemma-2:270m-nvfp4-text` | A second embedding model searched alongside the first; `none` for one model only |
+| `KB_OLLAMA_MODELS` | (all) | Names or name prefixes, comma-separated, of the Ollama models readers may pick for written answers |
 | `KB_USE_BM25` | `1` | Keyword search alongside search by meaning |
 | `KB_GRAPH_SPREAD` | `0` | Weight of ranking by the citation graph (off as shipped; see the README's measurements) |
+| `KB_GRAPH_TAU`, `KB_GRAPH_SLICE`, `KB_GRAPH_FORWARD` | `0` | Time in that graph ranking: links that weaken over the years, only letters in force at the question's date, activation forward in time only. Off; measured no better (`eval/graph`) |
 | `KB_EMBED_BATCH` | `64` | Passages embedded per request while indexing |
 | `KB_PLAN_IN_CONTEXT` | `1` | Prefix each passage with its letter's number and title before embedding |
 | `KB_STORE` | `data/lhpc.ragnar.duckdb` | The index file, if kept elsewhere |
 | `KB_APL_MIRROR` | | A local folder of letter PDFs to copy instead of downloading |
+| `KB_VIEWER` | `dhcs` | Where a letter opens: `dhcs`, DHCS's own copy; `local`, the copy in the data folder, for a server or network that cannot reach dhcs.ca.gov |
 | `KB_APL_INBOX` | `data/inbox` | Where to save letters downloaded by hand |
 | `LHPC_DATA_DIR` | `data` | Where the index, graph and PDFs are kept |
 

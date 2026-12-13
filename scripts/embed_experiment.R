@@ -5,7 +5,9 @@
 #   Rscript scripts/embed_experiment.R <tag> <ollama model> [document prefix]
 #
 #   Rscript scripts/embed_experiment.R nomic-prefixed nomic-embed-text "search_document: "
-#   Rscript scripts/embed_experiment.R gemma embeddinggemma-2:270m-nvfp4-text "title: none | text: "
+#
+# (The EmbeddingGemma lane search uses is no longer an experiment: R/lanes.R
+# builds it beside the index, and ingest_all() keeps it current.)
 #
 # Writes data/experiments/<tag>.duckdb with one row per passage: doc_id,
 # chunk_id and the vector. The prefix is what the model's card asks for on

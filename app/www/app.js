@@ -30,7 +30,7 @@
   });
 
   // Letters open beside the results. A modified click (new tab, new window)
-  // is left to the browser, since every link is also a real link to the PDF.
+  // is left to the browser, since every link is also a real link to the letter.
   // So is any click on a phone: its own PDF viewer, full screen, reads far
   // better than a frame a third of the width of a laptop's.
   var opener = null;
@@ -57,6 +57,12 @@
   $(document).on("shiny:value", function (e) {
     if (e.name !== "viewer") return;
     setTimeout(function () {
+      // A letter from DHCS takes a few seconds; say so until the frame loads.
+      var frame = document.querySelector(".viewer-card .viewer-frame");
+      if (frame) frame.addEventListener("load", function () {
+        var card = frame.closest(".viewer-card");
+        if (card) card.classList.add("loaded");
+      }, { once: true });
       var head = document.querySelector(".viewer-card .viewer-title");
       if (!head) return;
       var narrow = window.matchMedia("(max-width: 991.98px)").matches;
