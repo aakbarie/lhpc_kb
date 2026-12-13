@@ -238,6 +238,7 @@ Select **Answer settings** at the top of the page.
 | ❶ | **Off: search only**, **This server's model** (if the administrator set one up), or **My own provider and key** |
 | ❷ | **Provider:** Ollama (on the server), OpenAI, Anthropic, Google Gemini or Microsoft Azure OpenAI |
 | ❸ | **API key** for that provider. It is never shown again after you save |
+| | With **Ollama**, choose from the models installed on the server; **Check the server again** refreshes the list |
 | ❹ | What happens to your key and your question |
 
 Select **Save**. APL Search checks the settings before it accepts them; if
@@ -345,6 +346,7 @@ Settings are read from `.env` in the project folder. Copy `.env.example` to
 | `KB_CHAT_REASONING` | `none` | Reasoning effort for local models |
 | `KB_EMBED_PROVIDER`, `KB_EMBED_MODEL` | `ollama`, `nomic-embed-text` | The embedder; changing it means rebuilding the index |
 | `KB_OLLAMA_URL` | `http://localhost:11434` | Where Ollama runs |
+| `KB_OLLAMA_MODELS` | (all) | Names or name prefixes, comma-separated, of the Ollama models readers may pick for written answers |
 | `KB_USE_BM25` | `1` | Keyword search alongside search by meaning |
 | `KB_GRAPH_SPREAD` | `0` | Weight of ranking by the citation graph (off as shipped; see the README's measurements) |
 | `KB_EMBED_BATCH` | `64` | Passages embedded per request while indexing |

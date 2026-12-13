@@ -240,7 +240,10 @@ answer_settings_ui <- function(cur) {
     if (own_model_allowed()) conditionalPanel("input.llm_mode == 'own'",
       div(class = "own-model",
         selectInput("llm_provider", "Provider", LLM_PROVIDERS, selected = own$provider),
-        textInput("llm_model", "Model", value = own$model %||% ""),
+        # A list of the server's own models for Ollama, a name to type otherwise.
+        uiOutput("llm_model_ui"),
+        conditionalPanel("input.llm_provider == 'ollama'",
+          div(class = "small mb-2", actionLink("ollama_refresh", "Check the server again"))),
         conditionalPanel("input.llm_provider != 'ollama'",
           passwordInput("llm_key", "API key", placeholder = if (nzchar(own$key %||% "")) "saved for this session; type to replace" else ""),
           p(class = "small text-body-secondary",
@@ -454,15 +457,37 @@ server <- function(input, output, session) {
       footer = tagList(modalButton("Cancel"), actionButton("llm_save", "Save", class = "btn-primary"))))
   }) |> bindEvent(input$settings_link)
 
-  # A new provider gets its usual model and an empty key field: a key typed
-  # for one provider must never be sent to another.
+  # A new provider gets an empty key field: a key typed for one provider
+  # must never be sent to another.
   observe({
-    prov <- input$llm_provider
-    req(prov)
-    updateTextInput(session, "llm_model", value = LLM_DEFAULT_MODEL[[prov]])
+    req(input$llm_provider)
     updateTextInput(session, "llm_key", value = "")
     output$llm_check <- renderUI(NULL)
   }) |> bindEvent(input$llm_provider, ignoreInit = TRUE)
+
+  # The model: for Ollama, chosen from what this server's Ollama has (asked
+  # when Ollama is picked, or again on "Check again"); for a hosted provider,
+  # typed, starting from its usual model.
+  output$llm_model_ui <- renderUI({
+    prov <- input$llm_provider
+    req(prov)
+    input$ollama_refresh
+    cur <- isolate(llm_state())$own
+    keep <- if (identical(cur$provider, prov)) cur$model %||% "" else ""
+    if (!identical(prov, "ollama"))
+      return(textInput("llm_model", "Model", value = if (nzchar(keep)) keep else LLM_DEFAULT_MODEL[[prov]]))
+    om <- ollama_models(CFG, refresh = isTRUE(input$ollama_refresh > 0))
+    srv <- server_llm(CFG)
+    pick <- if (keep %in% om$models$name) keep
+            else if (identical(srv$provider, "ollama") && srv$model %in% om$models$name) srv$model
+            else if (paste0(srv$model, ":latest") %in% om$models$name) paste0(srv$model, ":latest")
+            else om$models$name[1]
+    tagList(
+      if (nrow(om$models)) selectInput("llm_model", "Model on this server",
+                                       stats::setNames(om$models$name, om$models$label), selected = pick)
+      else textInput("llm_model", "Model", value = ""),
+      p(class = "small text-body-secondary mb-1", om$detail))
+  })
 
   observe({
     st <- llm_state()

@@ -126,6 +126,32 @@ test_that("highlighting never re-marks its own tags or splits an entity", {
   expect_match(highlight("<script>x</script>", "script", around = FALSE), "&lt;", fixed = TRUE)
 })
 
+test_that("Ollama's model list says so when the server is not answering", {
+  cfg <- kb_config(); cfg$ollama_base_url <- "http://127.0.0.1:9"
+  om <- ollama_models(cfg, refresh = TRUE)
+  expect_false(om$ok)
+  expect_equal(nrow(om$models), 0)
+  expect_match(om$detail, "not answering")
+})
+
+test_that("Ollama's model list holds only models that can write, within the allowlist", {
+  cfg <- kb_config()
+  om <- ollama_models(cfg, refresh = TRUE)
+  skip_if_not(om$ok, "Ollama is not running")
+  expect_false(any(grepl("embed", om$models$name)))
+  skip_if(nrow(om$models) == 0, "no writing model pulled")
+  first <- om$models$name[1]
+  withr::local_envvar(KB_OLLAMA_MODELS = sub(":.*$", "", first))
+  om2 <- ollama_models(cfg, refresh = TRUE)
+  expect_true(all(startsWith(om2$models$name, sub(":.*$", "", first))))
+  # A reader cannot save a model outside the list by sending its name.
+  other <- setdiff(om$models$name, om2$models$name)
+  skip_if(!length(other), "only one writing model pulled")
+  st <- kb_chat_status(cfg, list(provider = "ollama", model = other[1], key = "", source = "reader"))
+  expect_false(st$ok)
+  expect_true(kb_chat_status(cfg, list(provider = "ollama", model = first, key = "", source = "reader"))$ok)
+})
+
 test_that("a reader's Azure endpoint must be an Azure OpenAI address", {
   expect_true(azure_endpoint_ok("https://res.openai.azure.com"))
   expect_false(azure_endpoint_ok("http://res.openai.azure.com"))
