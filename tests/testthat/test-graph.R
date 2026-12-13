@@ -124,3 +124,58 @@ test_that("graph_neighbors never reports an APL node as a plan", {
   expect_true(is.na(out$plan_id[2]))
   expect_equal(sum(!is.na(out$plan_id)), 1)
 })
+
+# --- declared supersession (archive manifest) --------------------------------
+
+test_that("declared supersession points newer -> older and stays in the APL series", {
+  e <- declared_supersede_edges()
+  expect_gt(nrow(e), 100)
+  expect_true(all(e$relationship_type == "supersedes"))
+  # APL 26-002 replaced APL 22-006 (stated in its title AND on the list page).
+  expect_true(any(e$source == "apl:26-002" & e$target == "apl:22-006"))
+  expect_false(any(e$source == "apl:22-006" & e$target == "apl:26-002"))
+  # A link stated only in letter text, not in any title, is still present.
+  expect_true(any(e$source == "apl:09-011" & e$target == "apl:09-007"))
+  # APL 15-005 supersedes PL 10-013 — a Policy Letter. It must not mint
+  # apl:10-013, which is a different letter.
+  expect_false(any(e$source == "apl:15-005" & e$target == "apl:10-013"))
+})
+
+test_that("no supersedes edge points from an older letter to a newer one", {
+  cat <- archive_catalog(kb_registry()$dhcs_apl)
+  e <- rbind(supersede_edges(cat), declared_supersede_edges())
+  d <- apl_issue_dates(cat)
+  ds <- d[e$source]; dt <- d[e$target]
+  known <- !is.na(ds) & !is.na(dt)
+  expect_gt(sum(known), 100)
+  expect_true(all(ds[known] >= dt[known]))
+})
+
+test_that("an inverted supersedes edge is dropped, not kept", {
+  e <- rbind(edge_row("apl:26-002", "apl:22-006", "supersedes", evidence = "title"),
+             edge_row("apl:22-006", "apl:26-002", "supersedes", evidence = "bad parse"))
+  d <- c(`apl:26-002` = "2026-02-02", `apl:22-006` = "2022-04-08")
+  out <- suppressMessages(check_supersession_direction(e, d))
+  expect_equal(nrow(out), 1)
+  expect_equal(out$source, "apl:26-002")
+})
+
+test_that("an edge stated by two sources is one edge with both witnesses", {
+  e <- rbind(edge_row("apl:26-002", "apl:22-006", "supersedes", evidence = "title"),
+             edge_row("apl:26-002", "apl:22-006", "supersedes",
+                      evidence = "declared: letter text, list page"))
+  out <- merge_edge_evidence(e)
+  expect_equal(nrow(out), 1)
+  expect_match(out$evidence, "title; declared: letter text, list page", fixed = TRUE)
+})
+
+test_that("replacing a Policy Letter does not replace the APL with its number", {
+  cat <- data.frame(doc_kind = "apl", policy_number = c("APL 16-012", "APL 02-003"),
+                    title = c("APL 16-012: Provider Credentialing (Supersedes PL 02-003)",
+                              "APL 02-003: Threshold Languages Superseded by APL 16-012"))
+  e <- data.frame(source = "apl:16-012", target = "apl:02-003", relationship_type = "supersedes",
+                  evidence = "title", stringsAsFactors = FALSE)
+  expect_equal(nrow(suppressMessages(check_supersession_series(e, cat))), 0)
+  cat$title[1] <- "APL 16-012: Provider Credentialing (Supersedes APL 02-003)"
+  expect_equal(nrow(suppressMessages(check_supersession_series(e, cat))), 1)
+})

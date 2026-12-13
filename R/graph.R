@@ -184,6 +184,117 @@ supersede_edges <- function(catalog) {
   do.call(rbind, rows)
 }
 
+#' Supersession a manifest states outright -> `supersedes` edges.
+#'
+#' Titles carry most supersession but not all of it: DHCS also states it on
+#' the All Plan Letters list page and in each letter's own SUPERSEDES line,
+#' and apl_agent reads both. The archive manifest carries those links as
+#' newer/older pairs (see scripts/build_apl_archive_manifest.py). Only
+#' APL-to-APL pairs become edges; links into the older PL series are kept in
+#' the manifest but not graphed, because node ids are series-blind and
+#' "PL 10-013" would otherwise mint apl:10-013 — a different letter.
+declared_supersede_edges <- function(reg = kb_registry()) {
+  rows <- list()
+  for (plan in reg) {
+    if (!identical(plan$fetcher, "archive")) next
+    path <- file.path(kb_root(), "plans", "manifests",
+                      plan$manifest %||% paste0(plan$plan_id, "_archive.json"))
+    if (!file.exists(path)) next
+    s <- fromJSON(path, simplifyDataFrame = FALSE)$supersession %||% list()
+    for (x in s) {
+      newer <- apl_ids(x$newer)[[1]]; older <- apl_ids(x$older)[[1]]
+      if (length(newer) != 1 || length(older) != 1 || newer == older) next
+      rows[[length(rows) + 1]] <- edge_row(
+        node_id("apl", newer), node_id("apl", older), "supersedes", 3, TRUE,
+        paste("declared:", paste(unlist(x$sources), collapse = ", ")))
+    }
+  }
+  do.call(rbind, rows)
+}
+
+#' Issue date of every APL the catalog or a manifest knows, keyed "apl:yy-nnn".
+apl_issue_dates <- function(catalog, reg = kb_registry()) {
+  d <- catalog[catalog$doc_kind == "apl" & nzchar(catalog$date_published), , drop = FALSE]
+  out <- setNames(d$date_published, node_id("apl", vapply(apl_ids(d$policy_number),
+                  function(x) x[1] %||% NA_character_, "")))
+  for (plan in reg) {
+    if (!identical(plan$fetcher, "archive")) next
+    path <- file.path(kb_root(), "plans", "manifests",
+                      plan$manifest %||% paste0(plan$plan_id, "_archive.json"))
+    if (!file.exists(path)) next
+    for (x in fromJSON(path, simplifyDataFrame = FALSE)$supersession %||% list()) {
+      for (side in c("newer", "older")) {
+        id <- apl_ids(x[[side]])[[1]]; dt <- x[[paste0(side, "_issued")]] %||% ""
+        if (length(id) == 1 && nzchar(dt)) out[node_id("apl", id)] <- dt
+      }
+    }
+  }
+  out[!is.na(names(out))]
+}
+
+#' Supersession must point from the newer letter to the older one.
+#'
+#' The one check that can catch an inverted edge without reading the letter:
+#' a letter cannot supersede one issued after it. An inverted edge is worse
+#' than a missing one — it marks the CURRENT letter as superseded, and the
+#' Policy Search page would then tell an analyst to stop relying on the rule
+#' in force. So inverted edges are dropped and named, never kept.
+check_supersession_direction <- function(edges, dates) {
+  sup <- which(edges$relationship_type == "supersedes")
+  if (!length(sup)) return(edges)
+  ds <- dates[edges$source[sup]]; dt <- dates[edges$target[sup]]
+  bad <- sup[!is.na(ds) & !is.na(dt) & ds < dt]
+  if (length(bad)) {
+    message("  dropping ", length(bad), " supersedes edge(s) that point from an older letter to a newer one:")
+    for (i in bad) message(sprintf("    %s (%s) -> %s (%s)  [%s]",
+                                   edges$source[i], dates[edges$source[i]],
+                                   edges$target[i], dates[edges$target[i]], edges$evidence[i]))
+    edges <- edges[-bad, , drop = FALSE]
+  }
+  edges
+}
+
+#' Supersession of the older Policy Letter series is not supersession of the
+#' APL with the same number.
+#'
+#' DHCS's list sometimes says "APL 02-003 ... Superseded by APL 16-012" when
+#' APL 16-012's own title says it supersedes PL 02-003, a Policy Letter on a
+#' different subject (credentialing, not threshold languages). The newer
+#' letter's own words win: when its title names "PL nn-nnn" and never
+#' "APL nn-nnn", the edge to APL nn-nnn is dropped and named.
+check_supersession_series <- function(edges, catalog) {
+  sup <- which(edges$relationship_type == "supersedes")
+  if (!length(sup)) return(edges)
+  apls <- catalog[catalog$doc_kind == "apl", , drop = FALSE]
+  title_of <- setNames(apls$title, node_id("apl", vapply(apl_ids(apls$policy_number),
+                       function(x) x[1] %||% NA_character_, "")))
+  bad <- sup[vapply(sup, function(i) {
+    t <- title_of[edges$source[i]]
+    if (is.na(t)) return(FALSE)
+    num <- sub("^apl:", "", edges$target[i])
+    pl <- grepl(sprintf("(?i)(?<![A-Za-z])PL\\s*%s", num), t, perl = TRUE)
+    apl <- grepl(sprintf("(?i)APL\\s*%s", num), t, perl = TRUE)
+    pl && !apl
+  }, logical(1))]
+  if (length(bad)) {
+    message("  dropping ", length(bad), " supersedes edge(s) whose newer letter replaced the PL, not the APL:")
+    for (i in bad) message(sprintf("    %s -> %s  [%s]", edges$source[i], edges$target[i], edges$evidence[i]))
+    edges <- edges[-bad, , drop = FALSE]
+  }
+  edges
+}
+
+#' One row per edge, with the evidence of every source that stated it.
+#' A supersession stated in the title AND by the list page is one edge with
+#' two witnesses, not two edges.
+merge_edge_evidence <- function(edges) {
+  key <- paste(edges$source, edges$target, edges$relationship_type, sep = "\r")
+  ev <- tapply(edges$evidence, key, function(v) paste(unique(v[nzchar(v)]), collapse = "; "))
+  out <- edges[!duplicated(key), , drop = FALSE]
+  out$evidence <- unname(ev[key[!duplicated(key)]])
+  out
+}
+
 #' Every APL id a document's own text mentions -> `implements` edges.
 #'
 #' This is the cross-plan spine, and it has to come from text: exactly ONE
@@ -222,6 +333,37 @@ implements_edges <- function(cfg) {
   agg <- aggregate(list(weight = out$weight),
                    by = list(source = out$source, target = out$target), FUN = sum)
   agg$relationship_type <- "implements"; agg$directed <- TRUE; agg$evidence <- "text"
+  agg[, c("source", "target", "relationship_type", "weight", "directed", "evidence")]
+}
+
+#' Every other APL a letter's own text mentions -> `cites` edges, APL -> APL.
+#'
+#' implements_edges() deliberately skips the state letters themselves: a
+#' plan policy IMPLEMENTS an APL, a letter does not implement another
+#' letter. But letters do refer to one another constantly ("as described in
+#' APL 21-004"), and without those references a corpus of state guidance is
+#' a set of disconnected supersession chains, where no ranking can use the
+#' graph. Edges run between APL nodes, the letter's identity, so a passage
+#' from the letter and the letter's place in the network share one key.
+cites_edges <- function(cfg) {
+  if (!file.exists(cfg$store_path)) return(NULL)
+  con <- dbConnect(duckdb(), cfg$store_path, read_only = TRUE, array = "matrix")
+  on.exit(dbDisconnect(con, shutdown = TRUE))
+  rows <- dbGetQuery(con, "
+    SELECT policy_number, text FROM chunks
+    WHERE plan_id = 'dhcs_apl' AND regexp_matches(text, '(?i)APL\\s*#?\\s*[0-9]{2}[- ][0-9]{3}')")
+  if (!nrow(rows)) return(NULL)
+  self <- vapply(apl_ids(rows$policy_number), function(x) x[1] %||% NA_character_, "")
+  ids <- apl_ids(rows$text)
+  n <- lengths(ids)
+  out <- data.frame(source = rep(self, n), target = unlist(ids), stringsAsFactors = FALSE)
+  out <- out[!is.na(out$source) & out$source != out$target, , drop = FALSE]
+  if (!nrow(out)) return(NULL)
+  out$weight <- 1
+  agg <- aggregate(list(weight = out$weight),
+                   by = list(source = node_id("apl", out$source),
+                             target = node_id("apl", out$target)), FUN = sum)
+  agg$relationship_type <- "cites"; agg$directed <- TRUE; agg$evidence <- "text"
   agg[, c("source", "target", "relationship_type", "weight", "directed", "evidence")]
 }
 
@@ -294,14 +436,22 @@ build_graph <- function(cfg = kb_config(), mine_text = TRUE, csv = TRUE) {
           length(unique(catalog$plan_id)), " plans")
 
   n <- graph_nodes(catalog, reg)
-  edges <- list(structural_edges(catalog), supersede_edges(catalog))
-  if (mine_text) edges <- c(edges, list(implements_edges(cfg)))
+  edges <- list(structural_edges(catalog), supersede_edges(catalog),
+                declared_supersede_edges(reg))
+  if (mine_text) edges <- c(edges, list(implements_edges(cfg), cites_edges(cfg)))
   edges <- c(edges, list(similar_topic_edges(catalog)))
   edges <- do.call(rbind, Filter(Negate(is.null), edges))
+  edges <- merge_edge_evidence(edges)
+  edges <- check_supersession_direction(edges, apl_issue_dates(catalog, reg))
+  edges <- check_supersession_series(edges, catalog)
 
-  # Mint an APL node for every APL referenced by anything, so no edge dangles.
-  apl_keys <- unique(sub("^apl:", "",
-                         grep("^apl:", c(edges$source, edges$target), value = TRUE)))
+  # Mint an APL node for every APL referenced by anything, so no edge
+  # dangles, and for every letter in the catalog, so a letter nothing cites
+  # still has a place to be found from.
+  in_catalog <- unlist(apl_ids(catalog$policy_number[catalog$doc_kind == "apl"]))
+  apl_keys <- unique(c(sub("^apl:", "",
+                           grep("^apl:", c(edges$source, edges$target), value = TRUE)),
+                       in_catalog))
   apl_nodes <- if (length(apl_keys)) {
     lab <- catalog$title[match(paste0("APL ", apl_keys), catalog$policy_number)]
     data.frame(id = node_id("apl", apl_keys), kind = "apl", plan_id = "dhcs_apl",

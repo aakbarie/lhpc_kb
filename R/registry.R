@@ -6,7 +6,7 @@
 
 suppressPackageStartupMessages(library(yaml))
 
-KB_FETCHERS_IMPLEMENTED <- c("readily", "powerdms", "site", "manifest")
+KB_FETCHERS_IMPLEMENTED <- c("readily", "powerdms", "site", "manifest", "archive")
 
 kb_registry <- function(path = file.path(kb_root(), "plans", "registry.yml")) {
   reg <- yaml::read_yaml(path)$plans

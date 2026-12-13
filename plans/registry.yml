@@ -359,10 +359,13 @@ plans:
     name: DHCS All Plan Letters
     domain: dhcs.ca.gov
     tier: 3
-    fetcher: manifest           # enumerated in-browser 2026-09-06 →
+    fetcher: archive            # Internet Archive copies, no cookie needed:
+    manifest: dhcs_apl_archive.json   # 459 APLs with capture + SHA-1, built by
+                                # scripts/build_apl_archive_manifest.py from
+                                # apl_agent's catalog. The browser-enumerated
                                 # plans/manifests/dhcs_apl.json (474 APLs,
-                                # 1998–2026). Downloads need the Incapsula
-                                # session cookie in KB_COOKIE_DHCS_APL.
+                                # Incapsula cookie in KB_COOKIE_DHCS_APL) still
+                                # works with `fetcher: manifest`.
     lines_of_business: [medi-cal]
     scope: [apl]
     site:

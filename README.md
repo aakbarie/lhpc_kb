@@ -1,151 +1,175 @@
-# LHPC Knowledge Base
+# APL Search
 
-Policy knowledge base covering all 17 Local Health Plans of California
-member plans (plus DHCS All Plan Letters as the cross-plan spine),
-generalizing the single-plan `../knowledge_base/policy_search` app.
+Search for California's Medi-Cal All Plan Letters (APLs), down to the page.
+Ask a question the way you would ask a colleague. The answer is the letter
+that applies, whether that letter is still in force, the sentence that
+answers you, and the page to open. No language model is needed for any of
+it.
 
-**Start with [SCRAPING_PLAN.md](SCRAPING_PLAN.md)** — the full acquisition
-plan with a verified per-plan survey (2026-09-06) of where every plan's
-policies live and how to get them.
+![APL Search answering "Is APL 21-012 still in effect?": the statement, the passage that answers it, and the replacing letter open at the cited page](docs/images/hero.png)
 
-## Status
+DHCS has issued nearly 500 APLs since 2013, and many have been replaced
+several times over. A provider's office or a plan's call centre needs three
+things in the minute it has:
 
-| Phase | | |
-| --- | --- | --- |
-| 1. Survey | ✅ | all 17 plans classified, URLs verified |
-| 2. Registry | ✅ | `plans/registry.yml` — one entry per corpus |
-| 3. Tier 1 fetchers | ✅ | Readily (Alliance, CHPIV) + PowerDMS (Partnership) — ~1,030 docs reachable |
-| 4. Tier 2 site fetcher | ✅ | 11 plans crawled + DHCS APL manifest (474 letters) |
-| 5. Browser-required adapters | ⬜ | CalOptima (Sitecore Search), CCHP (Akamai), IEHP manual chapters (SAI360) |
-| 6. HTML ingest path | ⬜ | HPSM manual, Health Net library (CalViva), L.A. Care handbook |
-| 7. Unified ingest | ✅ | `R/ingest.R` — one DuckDB store, `plan_id` on every chunk |
-| 7b. Policy graph | ✅ | `R/graph.R` + `R/graph_query.R` — plans, documents, APLs, departments |
-| 8. Cross-plan eval | ⬜ | wrong-plan citation is the new failure mode |
+- **The letter in force**, not the one a search engine ranks first. A
+  question about APL 21-012 should be told that APL 23-032 replaced it, and
+  see 23-032 first.
+- **DHCS's own words**, with the page, so the answer can be checked and
+  quoted.
+- **Nothing made up.** Search never generates text. Turning on a written
+  answer is the reader's choice, and every citation in one is checked
+  against the passages.
 
-## Ingest
+## How a question is answered
+
+The design follows a production policy search built for a health plan's
+member services team, adapted to a corpus where currency and supersession
+are the hard part. Each stage was added only if it moved the evaluation
+(below).
+
+| Stage | What it does |
+| --- | --- |
+| Understand | Expands shorthand ("prior auth", "NEMT"), corrects spelling against the letters' own vocabulary, reads letter numbers and past dates ("in 2019") |
+| Meaning | Embeds the question (nomic-embed-text, local) and scans all 12,118 passages exactly: about 25 ms, so no approximate index |
+| Words | BM25 over letter titles and over passages, as one SQL query on DuckDB's full-text index (6 ms) |
+| Fuse | Reciprocal rank fusion of the lanes |
+| Currency | The supersession graph (160 edges, read from DHCS's own titles) demotes a replaced letter when its replacement is in the index, and follows a superseded letter with its replacement |
+| As of | A question about a past date sees only the letters in force then |
+| Pins and programs | A named letter is pinned; a program map answers renamings ("In Lieu of Services" are now Community Supports) and replacements |
+| Pages | Letters are collapsed to their best page; the response quotes the best sentence from the top three letters' pages, cited at the page it is on, and says so when its letter has been replaced or retired |
+
+A statement heads the response when the catalog and graph answer outright:
+"APL 21-012 is no longer in effect. It was superseded by APL 23-032 on
+December 22, 2023." or "There is no APL 26-099. The newest letter DHCS lists
+is APL 26-021."
+
+## Measured
+
+On 43 answerable questions with known answers (status, lineage, as-of and
+content questions, from an earlier APL agent project), plus two that no
+letter answers. Each row adds one stage to the row above; the last rows take
+one away or try an alternative.
+
+| Configuration | hit@1 | recall@3 | recall@8 | MRR |
+| --- | --- | --- | --- | --- |
+| Vector search alone | 0.42 | 0.82 | 0.90 | 0.63 |
+| + title BM25 | 0.42 | 0.81 | 0.90 | 0.62 |
+| + passage BM25 | 0.47 | 0.78 | 0.90 | 0.64 |
+| + pinned letters | 0.60 | 0.82 | 0.92 | 0.73 |
+| + currency and as-of | 0.93 | 0.90 | 0.92 | 0.93 |
+| **+ program map (shipped)** | **0.95** | **0.95** | **0.96** | **0.97** |
+| Shipped, without passage BM25 | 0.95 | 0.95 | 0.95 | 0.97 |
+| Shipped, + graph spreading at 0.25 / 1.0 | 0.93 / 0.91 | 0.95 | 0.96 | 0.95 / 0.94 |
+| Shipped, nomic with its task prefixes | 0.95 | 0.95 | 0.96 | 0.96 |
+| Shipped, EmbeddingGemma 270M | 0.95 | 0.95 | 0.97 | 0.97 |
+| Shipped, all three embeddings fused | 0.95 | 0.95 | 0.96 | 0.97 |
+
+Median 290 ms per question on the development Mac (Apple silicon), 361 ms
+at worst, with the query embedded locally. Most of it (about 200 ms) is
+choosing the quoted sentence, which embeds the candidate sentences from three
+pages; the ranking itself takes under 70 ms.
+
+These questions came from an earlier project and suit the search well.
+Role-based acceptance testing ([docs/uat](docs/uat/README.md)) found
+everyday wordings it handles less well, such as "can a member keep seeing
+their old doctor", which does not reach the continuity-of-care letter. A
+harder question set is the next measure to build.
+
+What the numbers say:
+
+- **Currency is most of the gain.** Vector search alone finds the right
+  letter in its top 8 nine times in ten, but ranks it first under half the
+  time, because the replaced letter usually says the same thing in older
+  words.
+- **Graph spreading did not help.** Personalised PageRank over the citation
+  and supersession graph never beat the shipped ranking, and hurt at larger
+  weights. It is off; the graph does its work through the explicit currency
+  rules instead.
+- **The embedder is not the limit.** Two other setups rank better on their
+  own (0.47 and 0.49 hit@1 against 0.42), but with the rest of the pipeline
+  all three reach 0.95, and fusing them changes nothing. Telling a better
+  embedder or a different search engine apart needs a harder question set.
+- **Passage BM25 is cheap insurance.** It lifts vector search alone, and
+  adds nothing once currency and pins are on, on this set. It stays on: it
+  costs about 10 ms, and exact identifiers such as form numbers and code
+  sets, which these questions barely test, are where keyword search is
+  strongest.
+
+The set is small, and the program map was written with some of these
+questions in view, so treat the last rows as an upper bound. To reproduce:
+`Rscript eval/run_eval.R`.
+
+## Run it
+
+R 4.3 or later and [Ollama](https://ollama.com) with `nomic-embed-text`.
 
 ```bash
-Rscript -e 'source("R/ingest.R"); ingest_all()'                  # incremental
-Rscript -e 'source("R/ingest.R"); ingest_all(rebuild = TRUE)'    # from scratch
-Rscript -e 'source("R/ingest.R"); ingest_all(plan_ids = "sfhp")' # one plan
+Rscript install.R --all              # packages for the app and the build pipeline, then a readiness report
+ollama pull nomic-embed-text
+Rscript -e 'source("R/fetch.R"); fetch_all("dhcs_apl")'   # letters, from the Internet Archive
+Rscript -e 'source("R/ingest.R"); ingest_all()'           # page-anchored passages, embedded
+Rscript -e 'source("R/graph.R"); build_graph()'           # supersession and citation graph
+Rscript run.R                        # http://127.0.0.1:8130
 ```
 
-PDFs → page-anchored chunks → `data/lhpc.ragnar.duckdb` (HNSW vector index +
-BM25, no search service). Carried over from `policy_search`: the page
-mapping, the swap-on-write build, and the incremental hash manifest. What is
-new is identity — every chunk carries `plan_id` and `line_of_business`, a
-document's `origin` is `<plan_id>/<filename>` (nine plans publish something
-called "Provider Manual"), and **the embedded context names the plan**, which
-is what keeps an answer about Kern from being drawn out of Partnership's
-near-identically worded policy.
+The app starts whatever is missing, and says what is missing and how to fix
+it, in a banner and a Status panel. On a fresh clone it runs, explains that
+there is no index yet, and lists the three commands above.
 
-Embedding provider is `KB_EMBED_PROVIDER` (`ollama` local, or `openai` ~20×
-faster to build). Ingest and retrieval must use the same model — changing it
-means a rebuild.
+A search can be shared as a link: `http://127.0.0.1:8130/?q=doula+services`.
 
-## The policy graph
+The [User Guide](docs/USER_GUIDE.md) covers reading a response, written
+answers, keeping the letters current, and troubleshooting.
+`Rscript docs/tools/build_guide.R` builds a printable edition.
 
-```bash
-Rscript -e 'source("R/graph.R"); build_graph()'
-Rscript -e 'source("R/graph_query.R"); print(apl_adoption("26-014"))'
-Rscript -e 'source("R/graph_query.R"); print(stale_citations())'
+## Written answers, with any model
+
+Search stands alone. Answer settings add a button that writes three to six
+sentences from the passages search found, citing each as (APL 23-032, page
+4). A citation that does not match a passage shown is flagged.
+
+| Provider | Setting |
+| --- | --- |
+| Ollama, on the server | `KB_CHAT_PROVIDER=ollama`, `KB_CHAT_MODEL=<model>` |
+| OpenAI | `openai`, `OPENAI_API_KEY` |
+| Anthropic | `anthropic`, `ANTHROPIC_API_KEY` |
+| Google Gemini | `google`, `GEMINI_API_KEY` |
+| Microsoft Azure OpenAI | `azure`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT` |
+
+A reader can also bring their own provider and key from the browser. The key
+stays in that session's memory, is never written or logged, and goes only to
+the provider chosen. A shared server can switch this off with
+`KB_ALLOW_OWN_MODEL=0`.
+
+## Footprint
+
+The index is 160 MB, the letters 162 MB, and the app uses about 400 MB of
+memory once loaded. The embedding model is small enough to run on a CPU.
+That fits a small cloud server; hosting is the next step, and is not yet
+measured.
+
+## Repository
+
+```
+app/                  the Shiny app (app.R, www/app.js, www/app.css)
+R/search.R            question understanding, retrieval lanes, fusion, currency, statements
+R/answer.R            optional written answer and citation check
+R/config.R            settings, embedder and language-model providers
+R/readiness.R         what is present, what is missing, how to fix it
+R/fetch*.R            letter acquisition (Internet Archive, DHCS manifest)
+R/ingest.R            PDF to page-anchored passages in DuckDB (ragnar)
+R/graph.R             supersession and citation graph
+plans/programs.yml    program map: renamings, replacements, components
+eval/                 questions with known answers, and the evaluation
+tests/                unit tests and end-to-end checks on the built index
+docs/                 user guide, figures, and the multi-plan pipeline write-up
 ```
 
-Retrieval answers "what does this corpus say about X". The questions that
-justify an *LHPC-wide* knowledge base are relational, and search cannot
-answer them: which plans have implemented APL 26-014 and which have not;
-whether a policy is citing a letter DHCS has since replaced; what every
-plan's version of one requirement looks like side by side.
-
-So the same catalog and chunk store also build a node/edge model in
-`data/lhpc_graph.duckdb` (+ `policy_nodes.csv` / `policy_edges.csv`, matching
-the conventions in `../knowledge_base/app/network_analysis.py`).
-
-| Node | | Edge | |
-| --- | --- | --- | --- |
-| `plan` | 18 corpora | `published_by` | document → plan |
-| `document` | catalog rows | `owned_by` | document → department |
-| `apl` | every APL referenced anywhere | `supersedes` | APL → APL, from DHCS's own titles |
-| `department` | plan-scoped | `implements` | document → APL, mined from chunk text |
-| | | `similar_topic` | cross-plan only, shared distinctive title terms |
-
-Two things are worth knowing about how the edges are derived. **APL
-supersession is read from DHCS's titles in both directions** — "(Supersedes
-APL 22-030)" and "Superseded by APL 14-017" describe the same edge from
-opposite ends, and reading only one halves every chain. Chains run seven deep
-(`19-017 → 17-014 → 16-018 → 15-024 → 14-003 → 13-005 → 11-021`), so a policy
-citing the tail is citing guidance replaced six times over. **`implements`
-must come from document text**: exactly one document in 2,447 names an APL in
-its title, so `build_graph(mine_text = FALSE)` skips that layer and says so
-rather than quietly producing a smaller graph.
-
-## Fetch
-
-```bash
-Rscript -e 'source("R/fetch.R"); fetch_all()'                     # all implemented plans
-Rscript -e 'source("R/fetch.R"); fetch_all("chpiv", limit = 5)'   # smoke run
-```
-
-PDFs land in `data/pdf/<plan_id>/`; `data/catalog.json` is the unified
-catalog (policy_search's schema + `plan_id`, `line_of_business`). Runs are
-idempotent and merge-by-plan: fetching one plan never touches another
-plan's rows, so each plan can refresh on its own cadence.
-
-## Small-world structure, and why retrieval cares
-
-```bash
-Rscript -e 'source("R/smallworld.R"); print(sw_report())'
-Rscript -e 'source("R/smallworld.R"); sw_augment(p = "auto")'
-Rscript -e 'source("R/retrieve_graph.R"); print(sw_retrieval_gain())'
-```
-
-Graph-augmented retrieval seeds from vector search and then walks the graph
-to reach what search missed — the other plans' version of a rule, the state
-letter both implement. That walk has a small hop budget (2; three hops pulls
-in most of a cluster), so whether it reaches another plan at all is a
-property of the graph's topology rather than of the query.
-
-Measured on the semantic layer (`implements`, `supersedes`, `similar_topic`,
-`shortcut` — the hub stars `published_by`/`owned_by` are excluded, since one
-hop through a plan node would "reach" everything that plan publishes, which
-is a table scan wearing a graph's clothes):
-
-| | title terms only | + `implements` | + shortcuts |
-| --- | --- | --- | --- |
-| components | 200 | 52 | 42 |
-| reachable document pairs | 0.204 | 0.870 | **0.874** |
-| path length L | 13.97 | 5.12 | 5.14 |
-| σ | 49.5 | 2.90 | **3.13** |
-| bridging cost p | 0.094 | 0.011 | — |
-
-**The headline is the middle column, and it was not the intervention we
-planned.** Mining APL citations out of document text — the `implements`
-edges — moved the graph from fragmented to connected on its own: reachable
-pairs from 20% to 87%, path length from 14 hops to 5. The state letters turn
-out to be the shared coordinate every plan was already referring to; they
-were latent in the prose and invisible to the graph until the text was
-indexed.
-
-That also moves the bridging cost from p = 0.094, near the Λ/B > 0.1
-breakdown threshold in
-[`../Topological_Origin_of_Small-World_Networks`](../Topological_Origin_of_Small-World_Networks),
-to p = 0.011 — inside that paper's 0.01–0.05 small-world window. Which is
-the theory's own prescription playing out: "adding compatible coordinates
-should lower Λ/B and move the system into the small-world phase."
-
-Read σ together with `reach`, never alone. The σ = 49.5 in the first column
-looks spectacular and means almost nothing — L is averaged over *connected*
-pairs, so it was describing structure inside the silos while four fifths of
-pairs could not reach each other at all. The honest σ = 3.13 in the last
-column is over a graph where 87% of pairs actually connect.
-
-`sw_augment()` then spends a small budget on shortcuts: cross-plan pairs that
-are semantically close (document-centroid cosine) but topologically far. Both
-halves matter — semantic closeness is what keeps a shortcut meaningful, since
-random rewiring shortens paths just as well and destroys the graph's meaning;
-topological distance is what makes it a shortcut rather than a redundant
-edge. It reports the bridging cost before spending anything, and `p = "auto"`
-sizes the budget to it.
+The retrieval code began as a knowledge base for all 17 Local Health Plans
+of California member plans. That acquisition pipeline and what the policy
+graph showed about retrieval are in
+[docs/policy-graph.md](docs/policy-graph.md).
 
 ## Tests
 
@@ -153,32 +177,19 @@ sizes the budget to it.
 Rscript tests/run.R
 ```
 
-Pure functions only — no network, no store, about a second. They cover the
-robots matcher, document classification, policy-code parsing, APL id
-canonicalisation (including the `APLs 00-012, 18-022` list form and the
-unspaced `apl26-002`), and supersession direction — an inverted supersedes
-edge would reverse every lineage while still looking plausible.
+Unit tests for question understanding, letter-number parsing, citation
+checks and provider settings run anywhere. End-to-end checks run on the
+built index and are skipped without it: a superseded letter's question
+leads with its replacement, a question about 2019 never returns a later
+letter, and a letter number that does not exist is said not to exist.
 
-## Layout
+## Data
 
-```
-lhpc_kb/
-├── SCRAPING_PLAN.md      the plan + per-plan survey appendix
-├── plans/registry.yml    per-plan acquisition config (all 18 corpora)
-├── plans/manifests/      browser-enumerated document lists (DHCS, CalOptima, …)
-├── R/
-│   ├── fetch.R           orchestrator: fetch_all(), unified catalog
-│   ├── fetch_common.R    throttled requests, catalog schema, PDF guard
-│   ├── registry.R        registry load + validation
-│   ├── fetch_readily.R   Tier 1: Readily orgs
-│   ├── fetch_powerdms.R  Tier 1: PowerDMS public sites
-│   ├── fetch_site.R      Tier 2: registry-driven seed/sitemap crawl
-│   ├── fetch_manifest.R  browser-enumerated sources (cookie-assisted)
-│   ├── config.R          env-driven settings + embedder resolution
-│   ├── ingest.R          PDF -> page-anchored chunks -> DuckDB
-│   ├── graph.R           nodes/edges builder
-│   └── graph_query.R     traversals: adoption, lineage, stale citations
-├── scripts/              browser-assisted enumerators (CalOptima, CCHP)
-├── tests/run.R           test runner (sources every module first)
-└── data/                 (gitignored) PDFs, catalog, store, graph
-```
+The letters are public documents from the
+[California Department of Health Care Services](https://www.dhcs.ca.gov/formsandpubs/Pages/AllPlanLetters.aspx),
+fetched from the Internet Archive's copies. 28 letters DHCS lists have not
+been archived yet; the Status panel names them, and they can be added by
+saving the PDFs into `data/inbox/`.
+
+APL Search is a reading aid, not legal or compliance advice. The letters
+themselves are the authority.
