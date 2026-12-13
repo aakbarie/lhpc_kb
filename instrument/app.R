@@ -82,6 +82,17 @@ pdf_open_link <- function(url, label, text, class = "cau-badge", style = NULL) {
          text)
 }
 
+#' Current / superseded chip for an APL. A superseded letter names the
+#' letter that replaced it, so the analyst can go straight to the rule in force.
+apl_status_badge <- function(status, superseded_by = NA) {
+  cur <- identical(status, "Current")
+  cau_badge(if (cur) "Current"
+            else if (!is.na(superseded_by) && nzchar(superseded_by))
+              paste("Superseded by", superseded_by)
+            else "Superseded",
+            if (cur) "done" else "warn")
+}
+
 # Gate status maps onto the shared chip vocabulary; the mapping is the only
 # part specific to this instrument.
 status_badge <- function(s)
@@ -515,11 +526,7 @@ server <- function(input, output, session) {
                 style = paste0("font-size:12.5px;border-bottom:1px solid ", CAU$line, ";"),
                 div(tags$code(SCOPE$policy_number[i]),
                     span(class = "ms-2", substr(sub("^APL [0-9-]+: ", "", SCOPE$title[i]), 1, 62))),
-                div(span(class = "cau-badge",
-                         style = paste0("background:",
-                           if (SCOPE$status[i] == "Current") CAU$blue else CAU$strip_bg,
-                           ";color:", if (SCOPE$status[i] == "Current") "#fff" else CAU$strip_fg, ";"),
-                         toupper(SCOPE$status[i])))))))
+                div(apl_status_badge(SCOPE$status[i], SCOPE$superseded_by[i]))))))
       else div(class = "row",
         div(class = "col-3",
             div(class = "cau-panel p-3",
@@ -540,11 +547,7 @@ server <- function(input, output, session) {
               div(class = "cau-panel p-3 mb-2",
                   div(class = "d-flex justify-content-between align-items-start",
                       div(tags$code(style = paste0("color:", CAU$blue, ";"), h$policy_number),
-                          span(class = "cau-badge ms-2",
-                               style = paste0("background:",
-                                 if (h$status == "Current") CAU$blue else CAU$strip_bg,
-                                 ";color:", if (h$status == "Current") "#fff" else CAU$strip_fg, ";"),
-                               toupper(h$status)),
+                          span(class = "ms-2", apl_status_badge(h$status, h$superseded_by)),
                           div(style = paste0("font-size:12.5px;color:", CAU$ink_soft, ";margin-top:3px;"),
                               substr(sub("^APL [0-9-]+: ", "", h$title), 1, 78), " \u00b7 p.", h$page)),
                       pdf_open_link(pdf_url(SEARCH_SOURCE, h$filename, h$page),

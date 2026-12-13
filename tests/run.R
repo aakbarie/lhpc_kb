@@ -16,7 +16,7 @@ root <- local({
 })
 
 for (f in c("fetch_common.R", "registry.R", "fetch_readily.R", "fetch_powerdms.R",
-            "fetch_site.R", "fetch_manifest.R", "fetch.R", "config.R",
+            "fetch_site.R", "fetch_manifest.R", "fetch_archive.R", "fetch.R", "config.R",
             "ingest.R", "graph.R", "smallworld.R"))
   suppressPackageStartupMessages(source(file.path(root, "R", f)))
 

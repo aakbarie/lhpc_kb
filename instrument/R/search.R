@@ -65,13 +65,19 @@ grievance_scope <- function(cfg = kb_config()) {
 
   out$year <- 1900L + as.integer(substr(sub("^APL ", "", out$policy_number), 1, 2))
   out$year[out$year < 1990] <- out$year[out$year < 1990] + 100L
-  out$status <- ifelse(out$policy_number %in% superseded_apls(cfg),
-                       "Superseded", "Current")
+  sup <- superseded_map(cfg)
+  out$status <- ifelse(out$policy_number %in% names(sup), "Superseded", "Current")
+  # Name the replacement. "Superseded" alone sends the analyst looking; the
+  # letter that replaced it is the one they need, and showing it makes a
+  # wrongly pointed edge visible on screen rather than buried in the graph.
+  out$superseded_by <- unname(sup[out$policy_number])
   out
 }
 
-#' APLs something else has replaced, from the supersession graph.
-superseded_apls <- function(cfg = kb_config()) {
+#' Which letter replaced which, from the supersession graph: a named
+#' character vector, older APL -> the newer one(s) that superseded it.
+#' Edges point newer -> older (source supersedes target).
+superseded_map <- function(cfg = kb_config()) {
   g <- graph_db(cfg)
   if (!file.exists(g)) return(character())
   con <- tryCatch(dbConnect(duckdb(), g, read_only = TRUE, array = "matrix"),
@@ -79,11 +85,16 @@ superseded_apls <- function(cfg = kb_config()) {
   if (is.null(con)) return(character())
   on.exit(dbDisconnect(con, shutdown = TRUE))
   r <- tryCatch(dbGetQuery(con,
-    "SELECT DISTINCT replace(target,'apl:','') AS a FROM edges
-      WHERE relationship_type='supersedes'"), error = function(e) NULL)
+    "SELECT replace(target,'apl:','') AS older,
+            string_agg(DISTINCT 'APL ' || replace(source,'apl:',''), ', ') AS newer
+       FROM edges WHERE relationship_type = 'supersedes' GROUP BY 1"),
+    error = function(e) NULL)
   if (is.null(r) || !nrow(r)) return(character())
-  paste("APL", r$a)
+  setNames(r$newer, paste("APL", r$older))
 }
+
+#' APLs something else has replaced.
+superseded_apls <- function(cfg = kb_config()) names(superseded_map(cfg))
 
 #' Okapi BM25 over the scoped chunks.
 #'
@@ -145,6 +156,7 @@ apl_search <- function(query, scope = grievance_scope(), apls = NULL,
   m <- match(res$policy_number, scope$policy_number)
   res$title  <- scope$title[m]
   res$status <- scope$status[m]
+  res$superseded_by <- scope$superseded_by[m]
   res$year   <- scope$year[m]
   res$snippet <- vapply(res$text, snippet_for, "", query = q, USE.NAMES = FALSE)
   res$text <- NULL

@@ -23,6 +23,7 @@ Usage:
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -78,6 +79,7 @@ def main() -> None:
         })
 
     docs.sort(key=lambda d: (d["date_published"], d["policy_number"]), reverse=True)
+    supersession, other_series = declared_supersession(cat)
     src = cat.get("sources", {})
     manifest = {
         "source_page": src.get("list_page", {}).get("url", ""),
@@ -89,10 +91,55 @@ def main() -> None:
             "to dhcs.ca.gov. sha256 pins the exact bytes of a capture verified as a whole PDF."
         ),
         "documents": docs,
+        "supersession": supersession,
+        # Links to the older Policy Letter (PL) series. Recorded, never graphed
+        # as APLs: "PL 10-013" and "APL 10-013" are different letters, and
+        # minting apl:10-013 for the first would mark the second superseded.
+        "supersession_other_series": other_series,
     }
     OUT.write_text(json.dumps(manifest, indent=1) + "\n")
     print(f"wrote {OUT.relative_to(ROOT)}: {len(docs)} letters"
-          + (f" ({len(skipped)} skipped: no archived letter PDF)" if skipped else ""))
+          + (f" ({len(skipped)} skipped: no archived letter PDF)" if skipped else "")
+          + f", {len(supersession)} supersession links"
+          + f" (+{len(other_series)} to the PL series, not graphed)")
+
+
+APL_ID = re.compile(r"^APL \d{2}-\d{3}$")
+
+
+def declared_supersession(cat: dict) -> tuple[list, list]:
+    """Every supersession link apl_agent states, as newer -> older pairs.
+
+    apl_agent reads supersession from two places, DHCS's list page and each
+    letter's own SUPERSEDES line, and stores it on both ends: A.supersedes
+    lists B and B.superseded_by lists A. Both ends are read here, so a link
+    stated on only one letter is not lost, and the sources recorded on
+    either end are merged.
+    """
+    letters = {r["id"]: r for r in cat["letters"]}
+    pairs: dict[tuple[str, str], set] = {}
+
+    def add(newer: str, older: str) -> None:
+        if newer == older:
+            return
+        srcs = pairs.setdefault((newer, older), set())
+        for a, b in ((newer, older), (older, newer)):
+            srcs.update((letters.get(a, {}).get("supersession_sources") or {}).get(b, []))
+
+    for r in cat["letters"]:
+        for older in r.get("supersedes") or []:
+            add(r["id"], older)
+        for newer in r.get("superseded_by") or []:
+            add(newer, r["id"])
+
+    apl, other = [], []
+    for (newer, older), srcs in sorted(pairs.items()):
+        row = {"newer": newer, "older": older,
+               "newer_issued": letters.get(newer, {}).get("issued") or "",
+               "older_issued": letters.get(older, {}).get("issued") or "",
+               "sources": sorted(srcs) or ["apl_agent catalog"]}
+        (apl if APL_ID.match(newer) and APL_ID.match(older) else other).append(row)
+    return apl, other
 
 
 if __name__ == "__main__":

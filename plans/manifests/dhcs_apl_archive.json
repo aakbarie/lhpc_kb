@@ -5053,5 +5053,1604 @@
    "sha256": "ddd08ab7d8c9d94bf05f4540a5fd8db501b1bd5ea16be33c0418353b2d14a2c4",
    "mirror_path": "2005/APL05-005/MMCDAPL05005.pdf"
   }
+ ],
+ "supersession": [
+  {
+   "newer": "APL 09-011",
+   "older": "APL 09-007",
+   "newer_issued": "2009-06-22",
+   "older_issued": "2009-06-04",
+   "sources": [
+    "letter text"
+   ]
+  },
+  {
+   "newer": "APL 10-001",
+   "older": "APL 08-009",
+   "newer_issued": "2010-03-04",
+   "older_issued": "2008-10-27",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 11-002",
+   "older": "APL 10-001",
+   "newer_issued": "2011-01-31",
+   "older_issued": "2010-03-04",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 11-020",
+   "older": "APL 10-006",
+   "newer_issued": "2011-09-21",
+   "older_issued": "2010-07-13",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 11-021",
+   "older": "APL 11-002",
+   "newer_issued": "2011-09-21",
+   "older_issued": "2011-01-31",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 12-004",
+   "older": "APL 12-002",
+   "newer_issued": "2012-07-13",
+   "older_issued": "2012-07-05",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 13-003",
+   "older": "APL 13-001",
+   "newer_issued": "2013-02-08",
+   "older_issued": "2013-01-03",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 13-004",
+   "older": "APL 07-014",
+   "newer_issued": "2013-02-12",
+   "older_issued": "2007-10-12",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 13-005",
+   "older": "APL 11-021",
+   "newer_issued": "2013-04-12",
+   "older_issued": "2011-09-21",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 13-014",
+   "older": "APL 07-014",
+   "newer_issued": "2013-10-28",
+   "older_issued": "2007-10-12",
+   "sources": [
+    "letter text"
+   ]
+  },
+  {
+   "newer": "APL 14-003",
+   "older": "APL 13-005",
+   "newer_issued": "2014-01-14",
+   "older_issued": "2013-04-12",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 14-006",
+   "older": "APL 11-020",
+   "newer_issued": "2014-03-12",
+   "older_issued": "2011-09-21",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 14-008",
+   "older": "APL 02-003",
+   "newer_issued": "2014-07-10",
+   "older_issued": "2002-07-07",
+   "sources": [
+    "letter text"
+   ]
+  },
+  {
+   "newer": "APL 14-014",
+   "older": "APL 14-007",
+   "newer_issued": "2014-10-10",
+   "older_issued": "2014-06-26",
+   "sources": [
+    "letter text"
+   ]
+  },
+  {
+   "newer": "APL 14-017",
+   "older": "APL 00-006",
+   "newer_issued": "2014-12-12",
+   "older_issued": "2000-06-05",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 14-019",
+   "older": "APL 13-006",
+   "newer_issued": "2014-12-19",
+   "older_issued": "2013-05-30",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 14-021",
+   "older": "APL 13-023",
+   "newer_issued": "2014-12-29",
+   "older_issued": "2013-12-24",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 15-001",
+   "older": "APL 13-013",
+   "newer_issued": "2015-01-14",
+   "older_issued": "2013-10-04",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 15-006",
+   "older": "APL 13-007",
+   "newer_issued": "2015-03-11",
+   "older_issued": "2013-06-25",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 15-009",
+   "older": "APL 13-016",
+   "newer_issued": "2015-04-16",
+   "older_issued": "2013-11-14",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 15-019",
+   "older": "APL 14-021",
+   "newer_issued": "2015-08-26",
+   "older_issued": "2014-12-29",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 15-024",
+   "older": "APL 14-003",
+   "newer_issued": "2015-11-16",
+   "older_issued": "2014-01-14",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 15-025",
+   "older": "APL 14-011",
+   "newer_issued": "2015-12-03",
+   "older_issued": "2014-09-15",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 16-001",
+   "older": "APL 06-007",
+   "newer_issued": "2016-01-08",
+   "older_issued": "2006-09-18",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 16-004",
+   "older": "APL 03-004",
+   "newer_issued": "2016-02-19",
+   "older_issued": "2003-04-07",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 16-007",
+   "older": "APL 15-011",
+   "newer_issued": "2016-07-18",
+   "older_issued": "2015-05-11",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 16-008",
+   "older": "APL 13-012",
+   "newer_issued": "2016-07-18",
+   "older_issued": "2013-10-04",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 16-011",
+   "older": "APL 15-006",
+   "newer_issued": "2016-09-20",
+   "older_issued": "2015-03-11",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 16-012",
+   "older": "APL 02-003",
+   "newer_issued": "2016-09-27",
+   "older_issued": "2002-07-07",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 16-013",
+   "older": "APL 13-011",
+   "newer_issued": "2016-10-06",
+   "older_issued": "2013-08-25",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 16-017",
+   "older": "APL 15-017",
+   "newer_issued": "2016-12-09",
+   "older_issued": "2015-06-30",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 16-018",
+   "older": "APL 15-024",
+   "newer_issued": "2016-12-22",
+   "older_issued": "2015-11-16",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 16-019",
+   "older": "APL 14-006",
+   "newer_issued": "2016-12-28",
+   "older_issued": "2014-03-12",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 17-006",
+   "older": "APL 04-006",
+   "newer_issued": "2017-05-09",
+   "older_issued": "2004-11-01",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 17-006",
+   "older": "APL 05-005",
+   "newer_issued": "2017-05-09",
+   "older_issued": "",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 17-007",
+   "older": "APL 15-001",
+   "newer_issued": "2017-05-11",
+   "older_issued": "2015-01-14",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 17-009",
+   "older": "APL 16-011",
+   "newer_issued": "2017-05-23",
+   "older_issued": "2016-09-20",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 17-011",
+   "older": "APL 14-008",
+   "newer_issued": "2017-06-30",
+   "older_issued": "2014-07-10",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 17-012",
+   "older": "APL 14-010",
+   "newer_issued": "2017-07-11",
+   "older_issued": "2014-09-10",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 17-014",
+   "older": "APL 16-018",
+   "newer_issued": "2017-09-11",
+   "older_issued": "2016-12-22",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 17-016",
+   "older": "APL 14-004",
+   "newer_issued": "2017-10-27",
+   "older_issued": "2014-02-10",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 17-017",
+   "older": "APL 03-003",
+   "newer_issued": "2017-10-27",
+   "older_issued": "2003-02-03",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 17-018",
+   "older": "APL 13-021",
+   "newer_issued": "2017-10-27",
+   "older_issued": "2013-12-13",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 17-019",
+   "older": "APL 16-012",
+   "newer_issued": "2017-11-14",
+   "older_issued": "2016-09-27",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 17-021",
+   "older": "APL 04-004",
+   "newer_issued": "2017-12-26",
+   "older_issued": "2004-07-13",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 18-001",
+   "older": "APL 14-005",
+   "newer_issued": "2018-01-11",
+   "older_issued": "2014-03-11",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 18-003",
+   "older": "APL 15-014",
+   "newer_issued": "2018-01-25",
+   "older_issued": "2015-06-12",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 18-004",
+   "older": "APL 07-015",
+   "newer_issued": "2018-01-31",
+   "older_issued": "2007-10-18",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 18-006",
+   "older": "APL 15-025",
+   "newer_issued": "2018-03-02",
+   "older_issued": "2015-12-03",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 18-007",
+   "older": "APL 14-017",
+   "newer_issued": "2018-03-02",
+   "older_issued": "2014-12-12",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 18-008",
+   "older": "APL 15-019",
+   "newer_issued": "2018-03-02",
+   "older_issued": "2015-08-26",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 18-009",
+   "older": "APL 15-022",
+   "newer_issued": "2018-03-02",
+   "older_issued": "2015-10-02",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 18-013",
+   "older": "APL 15-016",
+   "newer_issued": "2018-08-14",
+   "older_issued": "2015-06-29",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 18-014",
+   "older": "APL 17-016",
+   "newer_issued": "2018-09-14",
+   "older_issued": "2017-10-27",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 18-015",
+   "older": "APL 13-018",
+   "newer_issued": "2018-09-19",
+   "older_issued": "2013-11-27",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 18-016",
+   "older": "APL 11-018",
+   "newer_issued": "2018-10-05",
+   "older_issued": "2011-08-19",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 18-019",
+   "older": "APL 16-003",
+   "newer_issued": "2018-11-21",
+   "older_issued": "2016-02-05",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 18-020",
+   "older": "APL 17-015",
+   "newer_issued": "2018-12-07",
+   "older_issued": "2017-10-19",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 18-022",
+   "older": "APL 16-017",
+   "newer_issued": "2018-12-19",
+   "older_issued": "2016-12-09",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 18-023",
+   "older": "APL 18-011",
+   "newer_issued": "2018-12-23",
+   "older_issued": "2018-06-07",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 19-002",
+   "older": "APL 18-005",
+   "newer_issued": "2019-01-30",
+   "older_issued": "",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 19-004",
+   "older": "APL 17-019",
+   "newer_issued": "2019-06-12",
+   "older_issued": "2017-11-14",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 19-006",
+   "older": "APL 18-010",
+   "newer_issued": "2019-06-13",
+   "older_issued": "2018-05-01",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 19-008",
+   "older": "APL 16-016",
+   "newer_issued": "2019-06-18",
+   "older_issued": "2016-12-07",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 19-010",
+   "older": "APL 07-008",
+   "newer_issued": "2019-08-14",
+   "older_issued": "2007-04-18",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 19-010",
+   "older": "APL 18-007",
+   "newer_issued": "2019-08-14",
+   "older_issued": "2018-03-02",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 19-011",
+   "older": "APL 17-002",
+   "newer_issued": "2019-09-30",
+   "older_issued": "2017-02-03",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 19-014",
+   "older": "APL 18-006",
+   "newer_issued": "2019-11-12",
+   "older_issued": "2018-03-02",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 19-015",
+   "older": "APL 19-006",
+   "newer_issued": "2019-12-24",
+   "older_issued": "2019-06-13",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 19-017",
+   "older": "APL 17-014",
+   "newer_issued": "2019-12-26",
+   "older_issued": "2017-09-11",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 20-003",
+   "older": "APL 19-002",
+   "newer_issued": "2020-02-27",
+   "older_issued": "2019-01-30",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 20-006",
+   "older": "APL 03-007",
+   "newer_issued": "2020-03-04",
+   "older_issued": "2003-06-23",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 20-016",
+   "older": "APL 18-017",
+   "newer_issued": "2020-09-29",
+   "older_issued": "2018-10-22",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 20-017",
+   "older": "APL 14-012",
+   "newer_issued": "2020-10-14",
+   "older_issued": "2014-09-25",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 20-017",
+   "older": "APL 14-013",
+   "newer_issued": "2020-10-14",
+   "older_issued": "2014-09-25",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 20-018",
+   "older": "APL 16-013",
+   "newer_issued": "2020-10-26",
+   "older_issued": "2016-10-06",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 21-003",
+   "older": "APL 16-001",
+   "newer_issued": "2021-03-03",
+   "older_issued": "2016-01-08",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 21-004",
+   "older": "APL 17-011",
+   "newer_issued": "2021-04-08",
+   "older_issued": "2017-06-30",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 21-005",
+   "older": "APL 18-023",
+   "newer_issued": "2021-04-15",
+   "older_issued": "2018-12-23",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 21-006",
+   "older": "APL 20-003",
+   "newer_issued": "2021-04-27",
+   "older_issued": "2020-02-27",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 21-007",
+   "older": "APL 01-002",
+   "newer_issued": "2021-05-10",
+   "older_issued": "2001-02-21",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 21-007",
+   "older": "APL 11-012",
+   "newer_issued": "2021-05-10",
+   "older_issued": "2011-05-23",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 21-007",
+   "older": "APL 17-021",
+   "newer_issued": "2021-05-10",
+   "older_issued": "2017-12-26",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 21-011",
+   "older": "APL 17-006",
+   "newer_issued": "2021-08-31",
+   "older_issued": "2017-05-09",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 21-013",
+   "older": "APL 15-007",
+   "newer_issued": "2021-10-04",
+   "older_issued": "2015-04-01",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 21-014",
+   "older": "APL 18-014",
+   "newer_issued": "2021-10-11",
+   "older_issued": "2018-09-14",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 22-006",
+   "older": "APL 17-018",
+   "newer_issued": "2022-04-08",
+   "older_issued": "2017-10-27",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 22-008",
+   "older": "APL 17-010",
+   "newer_issued": "2022-05-18",
+   "older_issued": "2017-06-29",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 22-011",
+   "older": "APL 20-013",
+   "newer_issued": "2022-06-23",
+   "older_issued": "2020-05-13",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 22-012",
+   "older": "APL 20-020",
+   "newer_issued": "2022-07-11",
+   "older_issued": "2020-11-04",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 22-013",
+   "older": "APL 19-004",
+   "newer_issued": "2022-07-19",
+   "older_issued": "2019-06-12",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 22-015",
+   "older": "APL 18-003",
+   "newer_issued": "2022-08-24",
+   "older_issued": "2018-01-25",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 22-017",
+   "older": "APL 20-006",
+   "newer_issued": "2022-09-22",
+   "older_issued": "2020-03-04",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 22-019",
+   "older": "APL 20-014",
+   "newer_issued": "2022-10-10",
+   "older_issued": "2020-05-15",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 22-020",
+   "older": "APL 20-007",
+   "newer_issued": "2022-10-21",
+   "older_issued": "2020-03-30",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 22-022",
+   "older": "APL 15-020",
+   "newer_issued": "2022-10-28",
+   "older_issued": "2015-09-30",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 22-024",
+   "older": "APL 17-012",
+   "newer_issued": "2022-11-28",
+   "older_issued": "2017-07-11",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 22-024",
+   "older": "APL 17-013",
+   "newer_issued": "2022-11-28",
+   "older_issued": "2017-07-11",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 22-027",
+   "older": "APL 21-002",
+   "newer_issued": "2022-12-06",
+   "older_issued": "2021-02-25",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 22-030",
+   "older": "APL 13-017",
+   "newer_issued": "2022-12-27",
+   "older_issued": "2013-11-18",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 22-032",
+   "older": "APL 18-008",
+   "newer_issued": "2022-12-27",
+   "older_issued": "2018-03-02",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-001",
+   "older": "APL 21-006",
+   "newer_issued": "2023-01-06",
+   "older_issued": "2021-04-27",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-003",
+   "older": "APL 21-016",
+   "newer_issued": "2023-03-08",
+   "older_issued": "2021-10-27",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-004",
+   "older": "APL 22-018",
+   "newer_issued": "2023-03-14",
+   "older_issued": "2022-09-28",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-005",
+   "older": "APL 19-010",
+   "newer_issued": "2023-03-16",
+   "older_issued": "2019-08-14",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-006",
+   "older": "APL 17-004",
+   "newer_issued": "2023-03-28",
+   "older_issued": "2017-04-18",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-007",
+   "older": "APL 19-009",
+   "newer_issued": "2023-04-10",
+   "older_issued": "2019-08-05",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-008",
+   "older": "APL 22-011",
+   "newer_issued": "2023-04-28",
+   "older_issued": "2022-06-23",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-010",
+   "older": "APL 19-014",
+   "newer_issued": "2023-05-04",
+   "older_issued": "2019-11-12",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-011",
+   "older": "APL 17-003",
+   "newer_issued": "2023-05-08",
+   "older_issued": "2017-03-30",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-012",
+   "older": "APL 22-015",
+   "newer_issued": "2023-05-12",
+   "older_issued": "2022-08-24",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-014",
+   "older": "APL 22-019",
+   "newer_issued": "2023-06-09",
+   "older_issued": "2022-10-10",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-015",
+   "older": "APL 19-013",
+   "newer_issued": "2023-06-09",
+   "older_issued": "2019-10-17",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-016",
+   "older": "APL 19-016",
+   "newer_issued": "2023-06-09",
+   "older_issued": "2019-12-26",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-017",
+   "older": "APL 19-018",
+   "newer_issued": "2023-06-13",
+   "older_issued": "2019-12-26",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-019",
+   "older": "APL 19-015",
+   "newer_issued": "2023-07-25",
+   "older_issued": "2019-12-24",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-021",
+   "older": "APL 19-011",
+   "newer_issued": "2023-08-15",
+   "older_issued": "2019-09-30",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-022",
+   "older": "APL 22-032",
+   "newer_issued": "2023-08-15",
+   "older_issued": "2022-12-27",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-024",
+   "older": "APL 22-031",
+   "newer_issued": "2023-08-24",
+   "older_issued": "2022-12-27",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-025",
+   "older": "APL 99-005",
+   "newer_issued": "2023-09-14",
+   "older_issued": "1999-04-02",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-026",
+   "older": "APL 19-012",
+   "newer_issued": "2023-09-25",
+   "older_issued": "2019-09-30",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-028",
+   "older": "APL 15-012",
+   "newer_issued": "2023-10-03",
+   "older_issued": "2015-05-12",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-032",
+   "older": "APL 21-012",
+   "newer_issued": "2023-12-22",
+   "older_issued": "2021-09-15",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 23-034",
+   "older": "APL 21-005",
+   "newer_issued": "2023-12-27",
+   "older_issued": "2021-04-15",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 24-001",
+   "older": "APL 22-023",
+   "newer_issued": "2024-01-12",
+   "older_issued": "2022-11-08",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 24-002",
+   "older": "APL 09-009",
+   "newer_issued": "2024-02-08",
+   "older_issued": "2009-06-11",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 24-003",
+   "older": "APL 22-022",
+   "newer_issued": "2024-03-28",
+   "older_issued": "2022-10-28",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 24-004",
+   "older": "APL 19-017",
+   "newer_issued": "2024-04-08",
+   "older_issued": "2019-12-26",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 24-005",
+   "older": "APL 22-007",
+   "newer_issued": "2024-04-29",
+   "older_issued": "2022-05-05",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 24-006",
+   "older": "APL 22-016",
+   "newer_issued": "2024-05-13",
+   "older_issued": "2022-09-02",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 24-008",
+   "older": "APL 16-009",
+   "newer_issued": "2024-06-21",
+   "older_issued": "2016-08-31",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 24-008",
+   "older": "APL 18-004",
+   "newer_issued": "2024-06-21",
+   "older_issued": "2018-01-31",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 24-009",
+   "older": "APL 23-004",
+   "newer_issued": "2024-09-16",
+   "older_issued": "2023-03-14",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 24-010",
+   "older": "APL 23-027",
+   "newer_issued": "2024-09-16",
+   "older_issued": "2023-09-26",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 24-011",
+   "older": "APL 23-023",
+   "newer_issued": "2024-09-16",
+   "older_issued": "2023-08-18",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 24-015",
+   "older": "APL 23-034",
+   "newer_issued": "2024-12-02",
+   "older_issued": "2023-12-27",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 24-016",
+   "older": "APL 23-025",
+   "newer_issued": "2024-12-05",
+   "older_issued": "2023-09-14",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 25-005",
+   "older": "APL 21-004",
+   "newer_issued": "2025-02-12",
+   "older_issued": "2021-04-08",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 25-007",
+   "older": "APL 23-012",
+   "newer_issued": "2025-04-25",
+   "older_issued": "2023-05-12",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 25-008",
+   "older": "APL 13-014",
+   "newer_issued": "2025-05-05",
+   "older_issued": "2013-10-28",
+   "sources": [
+    "letter text"
+   ]
+  },
+  {
+   "newer": "APL 25-010",
+   "older": "APL 22-028",
+   "newer_issued": "2025-06-03",
+   "older_issued": "2022-12-27",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 25-013",
+   "older": "APL 22-012",
+   "newer_issued": "2025-09-18",
+   "older_issued": "2022-07-11",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 25-016",
+   "older": "APL 22-002",
+   "newer_issued": "2025-11-13",
+   "older_issued": "2022-03-14",
+   "sources": [
+    "list page"
+   ]
+  },
+  {
+   "newer": "APL 26-001",
+   "older": "APL 22-030",
+   "newer_issued": "2026-01-07",
+   "older_issued": "2022-12-27",
+   "sources": [
+    "letter text"
+   ]
+  },
+  {
+   "newer": "APL 26-002",
+   "older": "APL 22-006",
+   "newer_issued": "2026-02-02",
+   "older_issued": "2022-04-08",
+   "sources": [
+    "letter text",
+    "list page"
+   ]
+  }
+ ],
+ "supersession_other_series": [
+  {
+   "newer": "APL 15-005",
+   "older": "PL 10-013",
+   "newer_issued": "2015-02-12",
+   "older_issued": "",
+   "sources": [
+    "apl_agent catalog"
+   ]
+  },
+  {
+   "newer": "APL 15-012",
+   "older": "PL 13-002",
+   "newer_issued": "2015-05-12",
+   "older_issued": "",
+   "sources": [
+    "apl_agent catalog"
+   ]
+  },
+  {
+   "newer": "APL 15-020",
+   "older": "PL 99-008",
+   "newer_issued": "2015-09-30",
+   "older_issued": "",
+   "sources": [
+    "apl_agent catalog"
+   ]
+  },
+  {
+   "newer": "APL 16-005",
+   "older": "PL 09-005",
+   "newer_issued": "2016-02-25",
+   "older_issued": "",
+   "sources": [
+    "apl_agent catalog"
+   ]
+  },
+  {
+   "newer": "APL 16-005",
+   "older": "PL 12-002",
+   "newer_issued": "2016-02-25",
+   "older_issued": "",
+   "sources": [
+    "apl_agent catalog"
+   ]
+  },
+  {
+   "newer": "APL 16-012",
+   "older": "PL 02-003",
+   "newer_issued": "2016-09-27",
+   "older_issued": "",
+   "sources": [
+    "apl_agent catalog"
+   ]
+  },
+  {
+   "newer": "APL 16-014",
+   "older": "PL 14-006",
+   "newer_issued": "2016-11-30",
+   "older_issued": "",
+   "sources": [
+    "apl_agent catalog"
+   ]
+  },
+  {
+   "newer": "APL 17-002",
+   "older": "PL 10-012",
+   "newer_issued": "2017-02-03",
+   "older_issued": "",
+   "sources": [
+    "apl_agent catalog"
+   ]
+  },
+  {
+   "newer": "APL 17-006",
+   "older": "PL 09-006",
+   "newer_issued": "2017-05-09",
+   "older_issued": "",
+   "sources": [
+    "apl_agent catalog"
+   ]
+  },
+  {
+   "newer": "APL 18-004",
+   "older": "PL 96-013",
+   "newer_issued": "2018-01-31",
+   "older_issued": "",
+   "sources": [
+    "apl_agent catalog"
+   ]
+  },
+  {
+   "newer": "APL 18-017",
+   "older": "PL 02-001",
+   "newer_issued": "2018-10-22",
+   "older_issued": "",
+   "sources": [
+    "apl_agent catalog"
+   ]
+  },
+  {
+   "newer": "APL 20-006",
+   "older": "PL 03-002",
+   "newer_issued": "2020-03-04",
+   "older_issued": "",
+   "sources": [
+    "apl_agent catalog"
+   ]
+  },
+  {
+   "newer": "APL 20-006",
+   "older": "PL 14-004",
+   "newer_issued": "2020-03-04",
+   "older_issued": "",
+   "sources": [
+    "apl_agent catalog"
+   ]
+  },
+  {
+   "newer": "APL 21-002",
+   "older": "PL 08-011",
+   "newer_issued": "2021-02-25",
+   "older_issued": "",
+   "sources": [
+    "apl_agent catalog"
+   ]
+  },
+  {
+   "newer": "APL 21-004",
+   "older": "PL 99-003",
+   "newer_issued": "2021-04-08",
+   "older_issued": "",
+   "sources": [
+    "apl_agent catalog"
+   ]
+  },
+  {
+   "newer": "APL 21-004",
+   "older": "PL 99-004",
+   "newer_issued": "2021-04-08",
+   "older_issued": "",
+   "sources": [
+    "apl_agent catalog"
+   ]
+  },
+  {
+   "newer": "APL 22-030",
+   "older": "PL 08-003",
+   "newer_issued": "2022-12-27",
+   "older_issued": "",
+   "sources": [
+    "apl_agent catalog"
+   ]
+  },
+  {
+   "newer": "APL 22-030",
+   "older": "PL 13-001",
+   "newer_issued": "2022-12-27",
+   "older_issued": "",
+   "sources": [
+    "apl_agent catalog"
+   ]
+  }
  ]
 }
