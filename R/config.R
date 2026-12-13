@@ -65,8 +65,8 @@ kb_config <- function() {
     # Search never calls a language model. A model, if set, only writes a
     # short answer over passages search already found, so its quality is a
     # measure of the grounding rather than of model cleverness.
-    # "ollama" (local; set KB_CHAT_MODEL to a model you have pulled) |
-    # "openai" (needs OPENAI_API_KEY). No model set means no Ask button.
+    # ollama | openai | anthropic | google | azure (see LLM_PROVIDERS below).
+    # No model set means no server model; readers may still bring their own.
     chat_provider = env_chr("KB_CHAT_PROVIDER", "ollama"),
     chat_model = env_chr("KB_CHAT_MODEL",
                          if (identical(env_chr("KB_CHAT_PROVIDER", "ollama"), "ollama")) ""
@@ -90,35 +90,99 @@ kb_config <- function() {
   )
 }
 
-#' A chat object for the configured provider.
-#'
-#' One constructor, so switching provider is a setting rather than a code
-#' edit. Errors (no key, no model) are raised here and caught by the caller,
-#' which degrades to search results without a written answer.
-kb_chat <- function(system_prompt, cfg = kb_config()) {
-  if (identical(cfg$chat_provider, "ollama")) {
-    if (!nzchar(cfg$chat_model))
-      stop("KB_CHAT_PROVIDER=ollama needs KB_CHAT_MODEL (a model shown by `ollama list`).",
-           call. = FALSE)
-    return(ellmer::chat_ollama(system_prompt = system_prompt, model = cfg$chat_model,
-                               base_url = cfg$ollama_base_url, echo = "none"))
-  }
-  ellmer::chat_openai(system_prompt = system_prompt, model = cfg$chat_model %||% "gpt-4",
-                      echo = "none")
+# --- language models (optional) ---------------------------------------------
+#
+# Search never calls one. A model only writes a short answer over passages
+# search found. Two ways to supply one:
+#
+#   * the server's model, set by whoever runs the app (KB_CHAT_PROVIDER,
+#     KB_CHAT_MODEL and the provider's key in .env);
+#   * the reader's own, chosen in the app: provider, model and their own
+#     API key, held for that browser session only. Off when the operator
+#     sets KB_ALLOW_OWN_MODEL=0.
+#
+# Either way it is one list, `llm`: provider, model, and for hosted
+# providers key (empty = the provider's usual environment variable), plus
+# endpoint and api_version for Azure.
+
+LLM_PROVIDERS <- c(
+  "Ollama (on this server)" = "ollama", "OpenAI" = "openai", "Anthropic" = "anthropic",
+  "Google Gemini" = "google", "Microsoft Azure OpenAI" = "azure")
+
+LLM_DEFAULT_MODEL <- c(ollama = "", openai = "gpt-4.1-mini", anthropic = "claude-haiku-5-5",
+                       google = "gemini-2.5-flash", azure = "")
+
+LLM_KEY_VAR <- c(openai = "OPENAI_API_KEY", anthropic = "ANTHROPIC_API_KEY",
+                 google = "GEMINI_API_KEY", azure = "AZURE_OPENAI_API_KEY")
+
+#' The server's model, from the environment.
+server_llm <- function(cfg = kb_config()) {
+  list(provider = cfg$chat_provider, model = cfg$chat_model, key = "",
+       endpoint = cfg$azure_endpoint, api_version = cfg$azure_api_version, source = "server")
 }
 
-#' The reply as plain text. Reasoning models served by Ollama prefix their
-#' answer with a <think> block; that is the model's scratch work, not the
-#' answer, and it would otherwise be shown to the reader as if it were.
+llm_key <- function(llm) {
+  if (nzchar(llm$key %||% "")) return(llm$key)
+  var <- LLM_KEY_VAR[[llm$provider]] %||% ""
+  k <- if (nzchar(var)) Sys.getenv(var) else ""
+  if (!nzchar(k) && identical(llm$provider, "google")) k <- Sys.getenv("GOOGLE_API_KEY")
+  k
+}
+
+llm_label <- function(llm) {
+  prov <- names(LLM_PROVIDERS)[match(llm$provider, LLM_PROVIDERS)] %||% llm$provider
+  sprintf("%s, %s", sub(" \\(on this server\\)", "", prov), llm$model)
+}
+
+#' A chat object for an `llm` spec. Errors (no key, no model) are raised
+#' here and caught by the caller, which degrades to search results alone.
+kb_chat <- function(system_prompt, cfg = kb_config(), llm = server_llm(cfg)) {
+  if (!nzchar(llm$model %||% "")) stop("no model is set", call. = FALSE)
+  if (identical(llm$provider, "ollama")) {
+    # Reasoning off by default. A local reasoning model otherwise writes
+    # thousands of characters of scratch work before the answer: measured at
+    # 56 s for one sentence with it, 3.5 s without. The answer is a summary
+    # of passages already found, which needs no deliberation.
+    effort <- Sys.getenv("KB_CHAT_REASONING", "none")
+    return(ellmer::chat_ollama(system_prompt = system_prompt, model = llm$model,
+                               base_url = cfg$ollama_base_url, echo = "none",
+                               api_args = if (nzchar(effort)) list(reasoning_effort = effort) else list()))
+  }
+  key <- llm_key(llm)
+  if (!nzchar(key)) stop("no API key for ", llm$provider, call. = FALSE)
+  # The key is captured in a closure that ellmer calls when it sends the
+  # request. It is not put in the environment or written anywhere.
+  cred <- local({ k <- key; function() k })
+  switch(llm$provider,
+    openai = ellmer::chat_openai(system_prompt = system_prompt, model = llm$model,
+                                 credentials = cred, echo = "none"),
+    anthropic = ellmer::chat_anthropic(system_prompt = system_prompt, model = llm$model,
+                                       credentials = cred, echo = "none"),
+    google = ellmer::chat_google_gemini(system_prompt = system_prompt, model = llm$model,
+                                        credentials = cred, echo = "none"),
+    azure = {
+      if (!nzchar(llm$endpoint %||% "")) stop("Azure OpenAI needs an endpoint", call. = FALSE)
+      ellmer::chat_azure_openai(endpoint = llm$endpoint, model = llm$model,
+                                api_version = llm$api_version %||% "2024-10-21",
+                                system_prompt = system_prompt, credentials = cred, echo = "none")
+    },
+    stop("unknown provider: ", llm$provider, call. = FALSE))
+}
+
+#' The reply as plain text. Reasoning models prefix their answer with a
+#' <think> block; that is the model's scratch work, not the answer, and it
+#' would otherwise be shown to the reader as if it were.
 kb_chat_text <- function(reply)
   trimws(gsub("(?s)<think>.*?</think>", "", as.character(reply), perl = TRUE))
 
-#' Can the configured chat provider answer? Cheap: a key check for OpenAI,
-#' one local HTTP call for Ollama. Returns list(ok, detail).
-kb_chat_status <- function(cfg = kb_config()) {
-  if (identical(cfg$chat_provider, "ollama")) {
-    if (!nzchar(cfg$chat_model))
-      return(list(ok = FALSE, detail = "off: no KB_CHAT_MODEL is set"))
+#' Can this `llm` answer? Cheap: a key check for hosted providers, one local
+#' HTTP call for Ollama. Hosted keys are not tested against the provider
+#' here; a wrong key shows as an error on the first answer. Returns
+#' list(ok, detail).
+kb_chat_status <- function(cfg = kb_config(), llm = server_llm(cfg)) {
+  if (!nzchar(llm$model %||% ""))
+    return(list(ok = FALSE, detail = "off: no model is set (KB_CHAT_MODEL)"))
+  if (identical(llm$provider, "ollama")) {
     tags <- tryCatch(
       httr2::request(paste0(sub("/+$", "", cfg$ollama_base_url), "/api/tags")) |>
         httr2::req_timeout(3) |> httr2::req_perform() |> httr2::resp_body_json(),
@@ -126,15 +190,23 @@ kb_chat_status <- function(cfg = kb_config()) {
     if (is.null(tags))
       return(list(ok = FALSE, detail = paste("Ollama is not answering at", cfg$ollama_base_url)))
     have <- vapply(tags$models, function(m) m$name %||% "", "")
-    want <- cfg$chat_model
+    want <- llm$model
     if (!want %in% have && !paste0(want, ":latest") %in% have)
       return(list(ok = FALSE, detail = sprintf("model %s is not pulled (ollama pull %s)", want, want)))
-    return(list(ok = TRUE, detail = sprintf("Ollama, model %s (local)", want)))
+    return(list(ok = TRUE, detail = sprintf("%s (local)", llm_label(llm))))
   }
-  if (!nzchar(Sys.getenv("OPENAI_API_KEY")))
-    return(list(ok = FALSE, detail = "OPENAI_API_KEY is not set"))
-  list(ok = TRUE, detail = sprintf("OpenAI, model %s", cfg$chat_model))
+  if (!llm$provider %in% LLM_PROVIDERS)
+    return(list(ok = FALSE, detail = paste("unknown provider", llm$provider)))
+  if (!nzchar(llm_key(llm)))
+    return(list(ok = FALSE, detail = sprintf("%s needs an API key (%s)", llm_label(llm),
+                                             LLM_KEY_VAR[[llm$provider]])))
+  if (identical(llm$provider, "azure") && !nzchar(llm$endpoint %||% ""))
+    return(list(ok = FALSE, detail = "Azure OpenAI needs an endpoint (AZURE_OPENAI_ENDPOINT)"))
+  list(ok = TRUE, detail = llm_label(llm))
 }
+
+#' May readers bring their own model? On unless the operator says not.
+own_model_allowed <- function() !Sys.getenv("KB_ALLOW_OWN_MODEL", "1") %in% c("0", "false", "FALSE")
 
 # Embedder resolution, carried over unchanged. The returned function bakes its
 # settings in as literals rather than capturing them: ragnar persists the

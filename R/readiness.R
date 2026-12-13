@@ -140,11 +140,9 @@ kb_readiness <- function(cfg = kb_config()) {
   chat <- kb_chat_status(cfg)
   rows$llm <- readiness_row("llm", "Language model (optional)",
     if (chat$ok) "ok" else "optional", chat$detail,
-    "Search works without it. With it, Ask writes a short answer that cites the letters search found.",
-    if (identical(cfg$chat_provider, "ollama"))
-      paste0("ollama pull ", if (nzchar(cfg$chat_model)) cfg$chat_model else "<model>",
-             "  and set KB_CHAT_PROVIDER=ollama and KB_CHAT_MODEL in .env")
-    else "In .env set KB_CHAT_PROVIDER=ollama and KB_CHAT_MODEL=<model>, or OPENAI_API_KEY=...")
+    paste("Search works without it. With it, the app can write a short answer that cites the letters search found.",
+          if (own_model_allowed()) "Readers can also bring their own model and key in Answer settings." else ""),
+    "In .env set KB_CHAT_PROVIDER (ollama, openai, anthropic, google or azure), KB_CHAT_MODEL and the provider's key")
 
   out <- do.call(rbind, unname(rows))
   attr(out, "checked_at") <- Sys.time()
@@ -177,7 +175,7 @@ readiness_banner <- function(r) {
   if (!nrow(miss)) return(NULL)
   shiny::div(class = "alert alert-warning py-2 px-3 mb-3 d-flex justify-content-between gap-3 small",
     role = "status",
-    shiny::div(shiny::strong("Reduced mode. "), "Missing: ", paste(miss$label, collapse = ", "), "."),
+    shiny::div(shiny::strong("Reduced mode. "), paste0("Missing: ", paste(miss$label, collapse = ", "), ".")),
     shiny::actionLink("show_status", "Details"))
 }
 

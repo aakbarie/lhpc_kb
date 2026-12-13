@@ -1,0 +1,1047 @@
+# Search over DHCS All Plan Letters, with no language model.
+#
+# A question goes in; ranked letters, each with its best page and a passage,
+# come out, plus a short statement when the question has a factual answer
+# the catalog and graph can give outright ("APL 21-012 was superseded by
+# APL 23-032"). Nothing on this path calls a language model. The only model
+# is the small embedding model that turns the question into a vector.
+#
+# The pipeline, in order:
+#
+#   1. Understand. Letter numbers named in the question ("APL 22-006",
+#      "22-006"), a past date it asks about ("in 2019"), and what kind of
+#      question it is (is X still in effect, what did X replace, which letter
+#      covers Y). Shorthand is expanded, spelling is corrected against words
+#      the letters actually use, and short queries get their acronyms
+#      spelled out.
+#   2. Retrieve, in two lanes. Meaning: the question's vector against every
+#      passage (an exact scan; 12k passages take ~20 ms in DuckDB). Titles:
+#      BM25 over the 480 letter titles, which is where "doula" or "street
+#      medicine" is said most plainly. A third lane, BM25 over passage text,
+#      is built into the index but off by default (see SEARCH_OPTS).
+#   3. Fuse by reciprocal rank (k = 60, meaning weighted 2x), per letter.
+#   4. Weigh what the graph knows. A letter something later superseded is
+#      demoted unless the question named it. A question about a past date
+#      keeps only letters issued by then and prefers those in force then.
+#      Then spreading activation: personalised PageRank over the citation
+#      and supersession graph, seeded with the top letters, so a letter the
+#      leading candidates all cite or replace rises, and an isolated near-miss
+#      does not. This is the small-world graph doing the ranking work; see
+#      R/smallworld.R for why two hops reach most of it.
+#   5. Pin. Letters named in the question go first. A superseded letter in
+#      the results is followed by the letter in force now.
+#   6. Collapse to pages: one row per letter, its best page, up to two more.
+#   7. Excerpt: the sentences on the top page closest to the question.
+#
+# Usage:
+#   Rscript -e 'source("R/search.R"); print_search(search_letters("Who qualifies for Enhanced Care Management?"))'
+
+suppressPackageStartupMessages({ library(DBI); library(duckdb) })
+
+local({
+  d <- normalizePath(getwd(), winslash = "/")
+  while (!file.exists(file.path(d, "plans", "registry.yml")) && dirname(d) != d)
+    d <- dirname(d)
+  for (f in c("fetch_common.R", "config.R")) source(file.path(d, "R", f))
+})
+
+SEARCH_SOURCE <- "dhcs_apl"
+
+#' Ranking settings. Each one is measured by eval/run_eval.R; the README
+#' records what each is worth.
+SEARCH_OPTS <- list(
+  k_rrf = 60,               # reciprocal rank fusion constant
+  w_vector = 2,             # the meaning lane counts double
+  w_title = 1,
+  w_bm25 = 1,
+  use_bm25 = TRUE,          # passage BM25 (~6 ms); off with KB_USE_BM25=0
+  normalize = TRUE,         # shorthand, spelling, acronyms
+  superseded_weight = 0.6,  # a later letter replaced it, and the question did not name it
+  out_of_force_weight = 0.5,# as-of questions: not in force on the date asked about
+  recency = 0.1,            # newest letters up to 10% above the oldest
+  graph_spread = 0,         # personalised PageRank from the top letters: off, see README (measured no gain)
+  graph_seeds = 5,
+  graph_mode = "ppr",       # "ppr": raw activation; "lift": activation over global PageRank
+  graph_prior = 0,          # global PageRank (how cited a letter is)
+  low_match = 0.42,         # best passage further than this: say nothing matched well
+  use_as_of = TRUE,         # a question about a past date filters to letters issued by then
+  pins = TRUE,              # named letters first; a superseded letter is followed by its successor
+  programs = TRUE,          # the program map: replacements, renamings, initiative components
+  w_program = 1,
+  excerpt = TRUE
+)
+
+search_opts <- function(...) {
+  o <- utils::modifyList(SEARCH_OPTS, list(...))
+  if (nzchar(Sys.getenv("KB_USE_BM25"))) o$use_bm25 <- Sys.getenv("KB_USE_BM25") %in% c("1", "true", "TRUE")
+  if (nzchar(Sys.getenv("KB_GRAPH_SPREAD"))) o$graph_spread <- as.numeric(Sys.getenv("KB_GRAPH_SPREAD"))
+  o
+}
+
+# ---------------------------------------------------------------------------
+# The index: everything search needs, loaded once and kept in memory.
+# ---------------------------------------------------------------------------
+
+.search_cache <- new.env()
+
+#' Strip what DHCS appends to a letter's title, so the title says what the
+#' letter is about. Supersession is shown from the graph, not from the title.
+clean_title <- function(t) {
+  t <- sub("^\\s*APL\\s*\\d{2}-\\d{3}[A-Za-z]?\\s*(\\(REVISED\\))?\\s*[:.\\-]?\\s*", "", t, ignore.case = TRUE)
+  t <- gsub("\\((Supersedes|Supercedes|Supersede|Replaces)[^)]*\\)", "", t, ignore.case = TRUE)
+  t <- sub("\\s*(Superseded|Supserseded|Supersceded|Replaced)\\s+(by|with).*$", "", t, ignore.case = TRUE)
+  t <- sub("\\s+(AP[L]?\\s*\\d{2}-\\d{3}\\s+)?Attachments?\\b.*$", "", t)
+  t <- gsub("\\s+", " ", trimws(t))
+  sub("[,;:]$", "", t)
+}
+
+graph_path <- function(cfg) file.path(dirname(cfg$catalog), "lhpc_graph.duckdb")
+
+#' Load (or reuse) the search index. Reloads when the store or graph file
+#' changes on disk, so a rebuild is picked up without restarting the app.
+apl_index <- function(cfg = kb_config(), refresh = FALSE) {
+  stamp <- paste(file.mtime(c(cfg$store_path, graph_path(cfg))), collapse = "|")
+  if (!refresh && identical(.search_cache$stamp, stamp) && !is.null(.search_cache$idx))
+    return(.search_cache$idx)
+  if (!is.null(.search_cache$idx$con))
+    try(dbDisconnect(.search_cache$idx$con, shutdown = TRUE), silent = TRUE)
+  idx <- build_index(cfg)
+  .search_cache$idx <- idx
+  .search_cache$stamp <- stamp
+  idx
+}
+
+build_index <- function(cfg) {
+  idx <- list(cfg = cfg, con = NULL)
+
+  # Every letter DHCS lists, from the manifest, so a letter that is not in
+  # the index yet can still be named as the one that replaced another.
+  man <- file.path(kb_root(), "plans", "manifests", "dhcs_apl_archive.json")
+  docs <- if (file.exists(man)) jsonlite::fromJSON(man, simplifyDataFrame = TRUE)$documents else NULL
+  letters <- if (!is.null(docs)) data.frame(
+    id = docs$policy_number, raw_title = docs$title, issued = docs$date_published,
+    source_url = docs$source_url, archive_url = docs$archive_url,
+    stringsAsFactors = FALSE) else data.frame(id = character(), raw_title = character(), issued = character(),
+                                              source_url = character(), archive_url = character())
+
+  if (file.exists(cfg$store_path)) {
+    con <- tryCatch(suppressMessages(dbConnect(duckdb(), cfg$store_path, read_only = TRUE, array = "matrix")),
+                    error = function(e) NULL)
+    if (!is.null(con)) {
+      have <- tryCatch(dbGetQuery(con, sprintf(
+        "SELECT policy_number AS id, any_value(title) AS raw_title, any_value(date_published) AS issued,
+                any_value(filename) AS filename, max(page_count) AS pages, count(*) AS passages
+           FROM chunks WHERE plan_id = '%s' GROUP BY 1", SEARCH_SOURCE)), error = function(e) NULL)
+      if (!is.null(have) && nrow(have)) {
+        idx$con <- con
+        extra <- have[!have$id %in% letters$id, c("id", "raw_title", "issued"), drop = FALSE]
+        if (nrow(extra)) { extra$source_url <- NA_character_; extra$archive_url <- NA_character_ }
+        letters <- rbind(letters, extra)
+        m <- match(letters$id, have$id)
+        letters$filename <- have$filename[m]
+        letters$pages <- have$pages[m]
+        letters$passages <- ifelse(is.na(m), 0L, have$passages[m])
+      } else dbDisconnect(con, shutdown = TRUE)
+    }
+  }
+  if (is.null(letters$filename)) { letters$filename <- NA_character_; letters$pages <- NA_integer_; letters$passages <- 0L }
+  letters <- letters[!duplicated(letters$id), , drop = FALSE]
+  letters$title <- clean_title(letters$raw_title)
+  letters$year <- as.integer(substr(letters$issued, 1, 4))
+  letters$in_index <- letters$passages > 0
+  letters <- letters[order(letters$issued, letters$id), , drop = FALSE]
+  rownames(letters) <- NULL
+  idx$letters <- letters
+
+  # Supersession and citation, from the graph build.
+  edges <- data.frame(source = character(), target = character(), type = character())
+  gp <- graph_path(cfg)
+  if (file.exists(gp)) {
+    gcon <- tryCatch(suppressMessages(dbConnect(duckdb(), gp, read_only = TRUE)), error = function(e) NULL)
+    if (!is.null(gcon)) {
+      e <- tryCatch(dbGetQuery(gcon,
+        "SELECT 'APL ' || replace(source, 'apl:', '') AS source,
+                'APL ' || replace(target, 'apl:', '') AS target, relationship_type AS type
+           FROM edges WHERE relationship_type IN ('supersedes', 'cites')
+            AND source LIKE 'apl:%' AND target LIKE 'apl:%'"), error = function(e) NULL)
+      dbDisconnect(gcon, shutdown = TRUE)
+      if (!is.null(e)) edges <- e
+    }
+  }
+  idx$edges <- edges
+  sup <- edges[edges$type == "supersedes", c("source", "target"), drop = FALSE]
+  names(sup) <- c("newer", "older")
+  idx$sup <- sup
+  idx$superseded_by <- split(sup$newer, sup$older)
+  idx$supersedes <- split(sup$older, sup$newer)
+  issued <- stats::setNames(letters$issued, letters$id)
+  letters$until <- vapply(letters$id, function(id) {
+    d <- stats::na.omit(issued[idx$superseded_by[[id]]])
+    if (length(d)) min(d) else NA_character_
+  }, "")
+  letters$status <- ifelse(letters$id %in% sup$older, "superseded", "current")
+  idx$letters <- letters
+  searchable <- letters$id[letters$in_index]
+  idx$replaced_searchable <- unique(sup$older[sup$newer %in% searchable])
+
+  # The letter graph for spreading activation: undirected, because a letter
+  # that cites the seed and a letter the seed cites are both related.
+  idx$graph <- NULL; idx$prior <- NULL
+  if (nrow(edges) && requireNamespace("igraph", quietly = TRUE)) {
+    e <- edges[edges$source %in% letters$id & edges$target %in% letters$id &
+               edges$source != edges$target, , drop = FALSE]
+    g <- igraph::graph_from_data_frame(e[, c("source", "target")], directed = FALSE,
+                                       vertices = data.frame(name = letters$id))
+    g <- igraph::simplify(g)
+    idx$graph <- g
+    pr <- igraph::page_rank(g, damping = 0.85)$vector
+    idx$prior_raw <- pr
+    idx$prior <- pr / max(pr)
+  }
+
+  # Title terms, for the title lane.
+  idx$title_terms <- lapply(letters$title, function(t) unique(stem_terms(content_terms(t))))
+  df <- table(unlist(idx$title_terms))
+  idx$title_idf <- log(1 + (nrow(letters) - as.numeric(df) + 0.5) / (as.numeric(df) + 0.5))
+  names(idx$title_idf) <- names(df)
+  idx$title_len <- lengths(idx$title_terms)
+
+  idx$programs <- load_programs(letters)
+  idx$vocab <- if (!is.null(idx$con)) corpus_vocab(idx$con, cfg) else integer()
+  idx$embed_ok <- NA
+  idx
+}
+
+#' The program map (plans/programs.yml): which programs replaced which,
+#' which were renamed, which belong to an initiative. Each program gets a
+#' regex for spotting it in a question and the letters whose titles name it.
+load_programs <- function(letters) {
+  path <- file.path(kb_root(), "plans", "programs.yml")
+  if (!file.exists(path)) return(list())
+  y <- yaml::read_yaml(path)$programs
+  esc <- function(x) gsub("([][{}().^$+*?|\\\\/])", "\\\\\\1", x, perl = TRUE)
+  acr <- function(name) {
+    hit <- names(ACRONYMS)[tolower(ACRONYMS) == tolower(name)]
+    if (length(hit)) paste0("\\b", toupper(hit), "s?\\b") else character()
+  }
+  progs <- lapply(y, function(p) {
+    names_all <- c(p$name, unlist(p$formerly))
+    rx <- paste(c(sprintf("\\b%ss?\\b", esc(names_all)), if (!is.null(p$pattern)) p$pattern,
+                  unlist(lapply(names_all, acr))), collapse = "|")
+    title_rx <- paste(c(sprintf("\\b%ss?\\b", esc(names_all)), if (!is.null(p$pattern)) p$pattern), collapse = "|")
+    ok <- grepl(paste0("(?i)", title_rx), letters$title, perl = TRUE)
+    if (!is.null(p$not_before)) ok <- ok & !is.na(letters$issued) & letters$issued >= p$not_before
+    p$rx <- rx
+    p$letters <- letters$id[ok]
+    p$formerly_rx <- if (length(p$formerly)) paste(sprintf("\\b%ss?\\b", esc(unlist(p$formerly))), collapse = "|")
+    p
+  })
+  names(progs) <- vapply(y, `[[`, "", "name")
+  for (n in names(progs)) {
+    progs[[n]]$replaced_by <- names(progs)[vapply(progs, function(p) n %in% unlist(p$replaces), logical(1))]
+    progs[[n]]$parts <- names(progs)[vapply(progs, function(p) identical(p$part_of, n), logical(1))]
+  }
+  progs
+}
+
+#' "APL 21-012 p.1: The WPC Pilots ..." -> the quoted text and a citation.
+evidence_cite <- function(e) {
+  m <- regmatches(e, regexec("^(APL \\d{2}-\\d{3}) p\\.(\\d+): (.*)$", e))[[1]]
+  if (!length(m)) return(list(text = e, id = NA_character_, page = NA_integer_))
+  list(text = m[4], id = m[2], page = as.integer(m[3]))
+}
+
+#' The letter that governs a program now (or on the date asked about):
+#' its newest letter that is in force, preferring one with text to search.
+program_letter <- function(idx, prog, as_of = NULL) {
+  ids <- prog$letters
+  if (!length(ids)) return(character())
+  L <- idx$letters[idx$letters$id %in% ids, , drop = FALSE]
+  live <- if (is.null(as_of)) L$status == "current" else in_force(idx, L$id, as_of)
+  L <- L[live, , drop = FALSE]
+  if (!nrow(L)) return(character())
+  L <- L[order(!L$in_index, L$issued, decreasing = c(FALSE, TRUE), method = "radix"), , drop = FALSE]
+  L$id[1]
+}
+
+#' What the program map says about the programs a question names: letters
+#' to lead with (and why), and plain statements with the letter that says so.
+program_links <- function(idx, q, intent, as_of = NULL) {
+  out <- list(lead = character(), because = character(), statements = character(), boost = character())
+  if (!length(idx$programs)) return(out)
+  asked <- names(idx$programs)[vapply(idx$programs, function(p) grepl(p$rx, q, perl = TRUE, ignore.case = !grepl("\\b[A-Z]{2,}s?\\\\b", p$rx)), logical(1))]
+  # A narrower name inside a broader one ("Initial Health Assessment" inside a
+  # question about the Initial Health Appointment) is not a second program.
+  if (!length(asked)) return(out)
+  wants_parts <- grepl("(?i)\\b(programs?|components?|parts?|include|includes|implement|initiatives?|under)\\b", q, perl = TRUE)
+  wants_next <- intent == "successor" || grepl("(?i)replaced|happened|now|instead|still|currently|called", q, perl = TRUE)
+  lead <- function(id, why) if (length(id) && !id %in% out$lead) {
+    out$lead <<- c(out$lead, id); out$because[id] <<- why
+  }
+  say <- function(text, ev = NULL) {
+    if (!is.null(ev) && length(ev)) {
+      e <- evidence_cite(ev[[1]])
+      if (!is.na(e$id)) text <- sprintf("%s (%s, page %d)", text, e$id, e$page)
+    }
+    out$statements <<- c(out$statements, text)
+  }
+  for (n in asked) {
+    p <- idx$programs[[n]]
+    if (!is.null(as_of) && !is.null(p$start) && p$start > format(as_of[2])) next
+    if (!is.null(p$formerly_rx) && grepl(p$formerly_rx, q, perl = TRUE, ignore.case = TRUE) &&
+        !grepl(sprintf("(?i)\\b%s\\b", p$name), q, perl = TRUE)) {
+      id <- program_letter(idx, p, as_of)
+      say(sprintf("%s are now called %s%s.", paste(unlist(p$formerly), collapse = " / "), n,
+                  if (length(id)) sprintf("; the letter that sets their requirements is %s", id) else ""),
+          Filter(function(e) grepl("(?i)previously|formerly|referred", e, perl = TRUE), unlist(p$evidence)))
+      lead(id, sprintf("%s, formerly %s", n, paste(unlist(p$formerly), collapse = " / ")))
+    }
+    if (length(p$replaced_by) && (wants_next || !is.null(p$end))) {
+      for (s in p$replaced_by) {
+        id <- program_letter(idx, idx$programs[[s]], as_of)
+        lead(id, sprintf("%s replaced %s", s, n))
+      }
+      ended <- if (!is.null(p$end)) sprintf(" ended %s;", trimws(format(as.Date(p$end), "%B %e, %Y"))) else ""
+      say(sprintf("%s%s %s replaced it.", n, ended, paste(p$replaced_by, collapse = " and ")),
+          unlist(p$evidence) %||% unlist(idx$programs[[p$replaced_by[1]]]$evidence))
+    }
+    if (length(p$parts) && (wants_parts || identical(p$kind, "initiative"))) {
+      ids <- character()
+      for (part in p$parts) {
+        id <- program_letter(idx, idx$programs[[part]], as_of)
+        if (length(id)) { lead(id, sprintf("part of %s", n)); ids <- c(ids, sprintf("%s (%s)", part, id)) }
+      }
+      if (length(ids)) say(sprintf("%s components with their own letters: %s.", n, paste(ids, collapse = "; ")))
+    }
+    out$boost <- c(out$boost, p$letters)
+  }
+  out$lead <- utils::head(out$lead, 6)
+  out
+}
+
+#' Word counts over the passage text, cached beside the store: the
+#' vocabulary spelling is corrected against. Only words the letters use can
+#' be suggested, so a correction can never invent a term.
+corpus_vocab <- function(con, cfg) {
+  cache <- file.path(dirname(cfg$store_path), "search_vocab.rds")
+  if (file.exists(cache) && file.mtime(cache) >= file.mtime(cfg$store_path))
+    return(readRDS(cache))
+  txt <- tryCatch(dbGetQuery(con, sprintf("SELECT text FROM chunks WHERE plan_id = '%s'", SEARCH_SOURCE))$text,
+                  error = function(e) character())
+  w <- unlist(regmatches(tolower(txt), gregexpr("[a-z][a-z'-]{2,}", tolower(txt))))
+  v <- sort(table(w), decreasing = TRUE)
+  v <- v[v >= 3]
+  out <- stats::setNames(as.integer(v), names(v))
+  try(saveRDS(out, cache), silent = TRUE)
+  out
+}
+
+# ---------------------------------------------------------------------------
+# 1. Understanding the question
+# ---------------------------------------------------------------------------
+
+STOPWORDS <- c("a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does", "for", "from",
+  "has", "have", "how", "i", "if", "in", "into", "is", "it", "its", "may", "must", "my", "of", "on",
+  "or", "our", "should", "that", "the", "their", "them", "there", "these", "they", "this", "to",
+  "was", "we", "what", "when", "where", "which", "who", "whom", "why", "will", "with", "would",
+  "you", "your", "about", "any", "all", "still", "now", "currently", "covers", "cover", "tell",
+  "me", "apl", "apls", "letter", "letters", "dhcs", "plan", "plans", "mcp", "mcps", "medi-cal",
+  "require", "requires", "required", "requirement", "requirements", "say", "says", "set", "sets",
+  "described", "describe", "describes", "governs", "governed", "govern")
+
+# Shorthand a provider types in a hurry, and what the letters call it.
+SHORTHAND <- c(
+  "b/t" = "between", "w/" = "with", "w/o" = "without", "auth" = "authorization",
+  "auths" = "authorizations", "appt" = "appointment", "appts" = "appointments",
+  "req" = "requirement", "reqs" = "requirements", "mbr" = "member", "mbrs" = "members",
+  "prov" = "provider", "provs" = "providers", "elig" = "eligibility", "mgmt" = "management",
+  "svc" = "service", "svcs" = "services", "tx" = "treatment", "dx" = "diagnosis",
+  "peds" = "pediatric", "transpo" = "transportation", "info" = "information",
+  "behav" = "behavioral", "bh" = "behavioral health", "mh" = "mental health",
+  "er" = "emergency", "ed" = "emergency department", "oon" = "out-of-network",
+  "f2f" = "face-to-face", "telemed" = "telehealth")
+
+# Acronyms the letters use, spelled out. Expanded only on short queries, the
+# way a reader would type "ECM" alone; a long question already has context.
+ACRONYMS <- c(
+  ecm = "enhanced care management", cs = "community supports", ilos = "in lieu of services",
+  nemt = "non-emergency medical transportation", nmt = "non-medical transportation",
+  iha = "initial health appointment", chw = "community health worker",
+  epsdt = "early and periodic screening diagnostic and treatment", bht = "behavioral health treatment",
+  ccs = "california children's services", wcm = "whole child model", snf = "skilled nursing facility",
+  ltc = "long-term care", nsmhs = "non-specialty mental health services",
+  smhs = "specialty mental health services", sud = "substance use disorder", dmc = "drug medi-cal",
+  phm = "population health management", noa = "notice of action", nar = "notice of appeal resolution",
+  um = "utilization management", pa = "prior authorization", tar = "treatment authorization request",
+  dme = "durable medical equipment", pcp = "primary care provider", fqhc = "federally qualified health center",
+  rhc = "rural health clinic", ihs = "indian health service", mou = "memorandum of understanding",
+  hhp = "health homes program", wpc = "whole person care", coc = "continuity of care",
+  ffs = "fee-for-service", dsnp = "dual eligible special needs plan", cbas = "community-based adult services",
+  mssp = "multipurpose senior services program", pace = "program of all-inclusive care for the elderly",
+  pip = "performance improvement project", eqro = "external quality review organization",
+  mcas = "managed care accountability set", spd = "seniors and persons with disabilities",
+  lep = "limited english proficient", calaim = "california advancing and innovating medi-cal",
+  mlr = "medical loss ratio", ccm = "complex case management", tcs = "transitional care services",
+  dmhc = "department of managed health care", phe = "public health emergency",
+  mat = "medication assisted treatment", ihss = "in-home supportive services",
+  aba = "applied behavior analysis", gac = "gender-affirming care", meds = "medi-cal eligibility data system",
+  mcmc = "medi-cal managed care", lgbtq = "lesbian gay bisexual transgender queer",
+  hie = "health information exchange", sdoh = "social drivers of health", rc = "regional center",
+  icf = "intermediate care facility", cbo = "community-based organization", tcm = "targeted case management")
+
+content_terms <- function(x) {
+  w <- unlist(strsplit(gsub("[^a-z0-9' -]+", " ", tolower(x)), "[ ]+"))
+  w <- gsub("^[-']+|[-']+$", "", w)
+  w[nchar(w) > 1 & !w %in% STOPWORDS & !grepl("^\\d+$", w)]
+}
+
+#' A light stemmer: enough to meet "appeals" with "appeal" and "transitioning"
+#' with "transition", without a dependency. Words are cut to their first
+#' seven letters after dropping a plural or verb ending.
+stem_terms <- function(w) {
+  w <- sub("(ies)$", "y", w)
+  w <- sub("(sses)$", "ss", w)
+  w <- sub("([^s])s$", "\\1", w)
+  w <- sub("(ing|ed)$", "", w)
+  substr(w, 1, 7)
+}
+
+#' Letter numbers named in the question. "APL 22-006", "apl22-006", "22-006".
+#' Not "PL 10-013" (the older Policy Letter series) and not a year range
+#' such as "2025-2027".
+named_ids <- function(q) {
+  m <- gregexpr("(?i)(\\b[a-z]{1,4}\\s?)?(?<![\\d-])(\\d{2})\\s?-\\s?(\\d{3})(?![\\d-])", q, perl = TRUE)
+  hits <- regmatches(q, m)[[1]]
+  if (!length(hits)) return(character())
+  out <- character()
+  for (h in hits) {
+    pre <- tolower(trimws(sub("(?i)^([a-z]{1,4})?.*$", "\\1", h, perl = TRUE)))
+    if (pre %in% c("pl", "dpl", "mmcd")) next
+    num <- regmatches(h, regexpr("\\d{2}\\s?-\\s?\\d{3}", h))
+    out <- c(out, paste("APL", gsub("\\s", "", num)))
+  }
+  unique(out)
+}
+
+#' The date range a question asks about: "in 2019" is the year, "in mid-2020"
+#' or "as of March 1, 2021" one day. NULL when it names no date, or one
+#' recent enough to mean now. Ported from apl_agent.
+question_as_of <- function(q, today = Sys.Date()) {
+  day <- function(y, m, d) as.Date(sprintf("%s-%02d-%02d", y, as.integer(m), as.integer(d)))
+  months <- paste(month.name, collapse = "|")
+  find <- function(rx) regmatches(q, regexec(rx, q, perl = TRUE))[[1]]
+  iso <- find("\\b((?:19|20)\\d{2})-(\\d{2})-(\\d{2})\\b")
+  dated <- find(sprintf("(?i)\\b(?:as of|in|on|during|by)\\s+(%s)\\s+(?:(\\d{1,2}),?\\s+)?((?:19|20)\\d{2})\\b", months))
+  year <- find("(?i)\\b(?:as of|in|during|by)\\s+(?:the\\s+)?(?:(early|mid|late)[- ]?)?((?:19|20)\\d{2})\\b(?!\\s*[-–/]\\s*\\d)")
+  out <- if (length(iso)) {
+    rep(day(iso[2], iso[3], iso[4]), 2)
+  } else if (length(dated)) {
+    mo <- match(tolower(dated[2]), tolower(month.name))
+    first <- day(dated[4], mo, 1)
+    if (nzchar(dated[3])) rep(day(dated[4], mo, dated[3]), 2)
+    else c(first, seq(first, by = "month", length.out = 2)[2] - 1)
+  } else if (length(year)) {
+    y <- year[3]; part <- tolower(year[2])
+    if (part == "early") c(day(y, 1, 1), day(y, 4, 30))
+    else if (part == "mid") rep(day(y, 7, 1), 2)
+    else if (part == "late") c(day(y, 9, 1), day(y, 12, 31))
+    else c(day(y, 1, 1), day(y, 12, 31))
+  } else return(NULL)
+  if (out[2] > today - 180) return(NULL)
+  out
+}
+
+as_of_text <- function(as_of) {
+  if (as_of[1] == as_of[2]) paste("on", format(as_of[1], "%B %e, %Y"))
+  else if (format(as_of[1], "%m-%d") == "01-01" && format(as_of[2], "%m-%d") == "12-31" &&
+           format(as_of[1], "%Y") == format(as_of[2], "%Y")) paste("in", format(as_of[1], "%Y"))
+  else paste("between", format(as_of[1]), "and", format(as_of[2]))
+}
+
+#' What kind of question this is. Decides which statement, if any, heads
+#' the response; ranking is the same for all of them.
+question_intent <- function(q, named) {
+  ql <- tolower(q)
+  if (length(named)) {
+    if (grepl("\\bdid\\b.{0,60}\\b(replace|supersede)|\\b(replaced|superseded) (by )?which|which (letter|apl)s? did|what did .{0,40}(replace|supersede)", ql))
+      return("lineage")
+    if (grepl("in effect|still (current|valid|active|apply|good|in force)|is it current|superseded|replaced|outdated|out of date|current\\?|what replaced|which letter applies|still the|latest", ql))
+      return("status")
+  }
+  if (grepl("what replaced|replaced the|happened to|now called|called now|now governs|which letter now", ql)) return("successor")
+  if (grepl("^(which|what) (all plan letter|apl|letter)|\\bwhich (all plan letter|apl|letter)\\b", ql)) return("lookup")
+  "content"
+}
+
+#' Normalise the text that goes to retrieval. Returns the text and what was
+#' changed, so the change can be shown in the trace (never silently).
+normalize_question <- function(q, idx, short_words = 3) {
+  changes <- character()
+  toks <- strsplit(q, "\\s+")[[1]]
+  low <- tolower(gsub("[?.,;:!]+$", "", toks))
+  for (i in seq_along(toks)) {
+    s <- SHORTHAND[low[i]]
+    if (!is.na(s)) { changes <- c(changes, sprintf("%s -> %s", toks[i], s)); toks[i] <- s }
+  }
+  # Spelling, against the letters' own words. Only lower-case words (a
+  # capitalised word is usually a name: "Texas" is not a typo for "texts"),
+  # only when the word appears nowhere in the letters, and only to a word
+  # they use often. Short words are left alone: "copay" is one edit from
+  # "copy", and a five-letter word has too many neighbours to guess at.
+  if (length(idx$vocab)) {
+    vw <- names(idx$vocab)
+    for (i in seq_along(toks)) {
+      w <- gsub("[^A-Za-z'-]", "", toks[i])
+      if (nchar(w) < 6 || grepl("[A-Z]", w)) next
+      if (w %in% vw || w %in% names(ACRONYMS) || w %in% STOPWORDS) next
+      cand <- vw[startsWith(vw, substr(w, 1, 2)) & abs(nchar(vw) - nchar(w)) <= 2 & idx$vocab >= 10]
+      if (!length(cand)) next
+      d <- utils::adist(w, cand)[1, ]
+      lim <- if (nchar(w) <= 7) 1 else 2
+      if (min(d) > lim) next
+      best <- cand[d == min(d)][1]
+      changes <- c(changes, sprintf("%s -> %s", toks[i], best))
+      toks[i] <- best
+    }
+  }
+  out <- paste(toks, collapse = " ")
+  words <- content_terms(out)
+  if (length(words) <= short_words) {
+    ac <- ACRONYMS[intersect(tolower(words), names(ACRONYMS))]
+    if (length(ac)) {
+      changes <- c(changes, sprintf("%s = %s", toupper(names(ac)), ac))
+      out <- paste(out, paste(ac, collapse = " "))
+    }
+  }
+  list(text = out, changes = changes)
+}
+
+# ---------------------------------------------------------------------------
+# 2. Retrieval lanes
+# ---------------------------------------------------------------------------
+
+#' The question as a vector. Ollama is asked to keep the model loaded
+#' (keep_alive = -1): reloading it costs most of a second on every search
+#' that follows a pause. NULL when no embedder answers; search then runs on
+#' titles (and BM25, if enabled) alone.
+embed_question <- function(text, cfg) {
+  if (identical(cfg$embed_provider, "ollama")) {
+    model <- if (nzchar(cfg$embed_model)) cfg$embed_model else "nomic-embed-text"
+    r <- tryCatch(
+      httr2::request(paste0(sub("/+$", "", cfg$ollama_base_url), "/api/embed")) |>
+        httr2::req_body_json(list(model = model, input = as.list(text), keep_alive = -1)) |>
+        httr2::req_timeout(15) |> httr2::req_perform() |> httr2::resp_body_json(simplifyVector = TRUE),
+      error = function(e) NULL)
+    if (is.null(r) || is.null(r$embeddings)) return(NULL)
+    return(r$embeddings)
+  }
+  tryCatch(kb_embedder(cfg)(text), error = function(e) NULL)
+}
+
+#' Cosine distance from the question to every passage, exactly. An HNSW
+#' index would be faster still, but an exact scan of 12k passages is ~20 ms,
+#' always correct, and takes any filter without a recall penalty.
+vector_lane <- function(idx, qv, max_issued = NULL) {
+  lit <- paste0("[", paste(sprintf("%.7g", qv), collapse = ","), "]::FLOAT[", length(qv), "]")
+  where <- sprintf("plan_id = '%s'", SEARCH_SOURCE)
+  if (!is.null(max_issued)) where <- paste0(where, sprintf(" AND date_published <= '%s'", max_issued))
+  dbGetQuery(idx$con, sprintf(
+    "SELECT doc_id, chunk_id, policy_number AS id, page, array_cosine_distance(embedding, %s) AS d
+       FROM chunks WHERE %s", lit, where))
+}
+
+#' BM25 over titles. Each title is short, so this is mostly IDF: a rare
+#' word in the question that a title shares is strong evidence.
+title_lane <- function(idx, text, ids = idx$letters$id) {
+  q <- unique(stem_terms(content_terms(text)))
+  q <- q[q %in% names(idx$title_idf)]
+  if (!length(q)) return(stats::setNames(numeric(), character()))
+  k1 <- 1.2; b <- 0.75; avg <- mean(idx$title_len[idx$title_len > 0])
+  keep <- idx$letters$id %in% ids
+  s <- vapply(which(keep), function(i) {
+    hit <- q[q %in% idx$title_terms[[i]]]
+    if (!length(hit)) return(0)
+    sum(idx$title_idf[hit] * (k1 + 1) / (1 + k1 * (1 - b + b * idx$title_len[i] / avg)))
+  }, 0)
+  names(s) <- idx$letters$id[keep]
+  s <- s[s > 0]
+  sort(s, decreasing = TRUE)
+}
+
+#' BM25 over passage text, from the full-text index ragnar builds.
+#'
+#' Computed as one aggregate over the index's own tables rather than through
+#' its match_bm25() macro. The macro is evaluated once per passage, which
+#' costs ~340 ms on 12k passages; the aggregate touches only the postings of
+#' the question's terms and takes ~6 ms, with the same tokenising (lower
+#' case, letters only, English stopwords, Porter stems) and the standard
+#' k1 = 1.2, b = 0.75.
+BM25_SQL <- "
+WITH q AS (
+  SELECT DISTINCT stem(w, 'porter') AS term
+    FROM (SELECT unnest(string_split_regex(trim(regexp_replace(lower(strip_accents(?)), '[^a-z]+', ' ', 'g')), ' ')) AS w)
+   WHERE w <> '' AND w NOT IN (SELECT sw FROM fts_main_chunks.stopwords)),
+qt AS (SELECT d.termid, d.df FROM fts_main_chunks.dict d JOIN q ON d.term = q.term),
+tf AS (SELECT t.docid, t.termid, count(*) AS tf FROM fts_main_chunks.terms t JOIN qt USING (termid) GROUP BY 1, 2),
+st AS (SELECT num_docs, avgdl FROM fts_main_chunks.stats),
+sc AS (
+  SELECT doc.name AS chunk_id,
+         sum(ln((st.num_docs - qt.df + 0.5) / (qt.df + 0.5) + 1) * tf.tf * 2.2 /
+             (tf.tf + 1.2 * (1 - 0.75 + 0.75 * doc.len / st.avgdl))) AS s
+    FROM tf JOIN qt USING (termid) JOIN fts_main_chunks.docs doc ON doc.docid = tf.docid CROSS JOIN st
+   GROUP BY 1 ORDER BY s DESC LIMIT %d)
+SELECT e.doc_id, e.chunk_id, e.policy_number AS id, e.page, sc.s
+  FROM sc JOIN embeddings e ON e.chunk_id = sc.chunk_id
+ WHERE e.plan_id = '%s' ORDER BY sc.s DESC"
+
+bm25_lane <- function(idx, text, top_k = 80) {
+  r <- tryCatch(dbGetQuery(idx$con, sprintf(BM25_SQL, as.integer(top_k), SEARCH_SOURCE), params = list(text)),
+                error = function(e) NULL)
+  if (is.null(r) || !nrow(r)) return(NULL)
+  r$rank <- seq_len(nrow(r))
+  r
+}
+
+# ---------------------------------------------------------------------------
+# 3-5. Fusion, the graph, pins
+# ---------------------------------------------------------------------------
+
+rrf <- function(ids, k) stats::setNames(1 / (k + seq_along(ids)), ids)
+
+add_scores <- function(acc, s, w) {
+  if (!length(s)) return(acc)
+  s <- s * w
+  new <- setdiff(names(s), names(acc))
+  acc[new] <- 0
+  acc[names(s)] <- acc[names(s)] + s
+  acc
+}
+
+#' Personalised PageRank from the seed letters, scaled so the strongest
+#' non-seed letter is 1. Spreading activation in one call: activation starts
+#' at the seeds in proportion to their scores and flows along citation and
+#' supersession links, decaying at each hop (damping 0.85).
+spread_activation <- function(idx, seeds, mode = "lift") {
+  g <- idx$graph
+  seeds <- seeds[names(seeds) %in% igraph::V(g)$name & seeds > 0]
+  if (!length(seeds)) return(NULL)
+  p <- stats::setNames(numeric(igraph::vcount(g)), igraph::V(g)$name)
+  p[names(seeds)] <- seeds / sum(seeds)
+  pr <- igraph::page_rank(g, personalized = p, damping = 0.85)$vector
+  # Raw personalised PageRank favours hubs: a letter cited by a hundred
+  # others collects activation from any seed. Dividing by its global
+  # PageRank keeps what is specific to THIS question's neighbourhood.
+  if (identical(mode, "lift")) pr <- pr / pmax(idx$prior_raw[names(pr)], 1e-9)
+  pr / max(pr)
+}
+
+#' Follow "superseded by" to the letters in force now (or on the date).
+successors_in_force <- function(idx, id, as_of = NULL) {
+  seen <- character(); frontier <- id; out <- character()
+  L <- idx$letters
+  while (length(frontier)) {
+    cur <- frontier[1]; frontier <- frontier[-1]
+    for (nxt in idx$superseded_by[[cur]]) {
+      if (nxt %in% seen) next
+      seen <- c(seen, nxt)
+      row <- L[L$id == nxt, , drop = FALSE]
+      if (!nrow(row)) next
+      if (is.null(as_of)) {
+        if (row$status == "current") out <- c(out, nxt) else frontier <- c(frontier, nxt)
+      } else if (in_force(idx, nxt, as_of)) {
+        out <- c(out, nxt)
+      } else if (is.na(row$issued) || row$issued <= format(as_of[2])) {
+        frontier <- c(frontier, nxt)
+      }
+    }
+  }
+  unique(out)
+}
+
+#' "replaced APL X" when it did so directly; "current version of APL X"
+#' when one or more letters came in between.
+succession_note <- function(new, old, idx) {
+  if (new %in% (idx$superseded_by[[old]] %||% character())) sprintf("replaced %s", old)
+  else sprintf("current version of %s", old)
+}
+
+#' Was each letter in force at some point in the date range?
+in_force <- function(idx, ids, as_of) {
+  L <- idx$letters[match(ids, idx$letters$id), , drop = FALSE]
+  (is.na(L$issued) | L$issued <= format(as_of[2])) & (is.na(L$until) | L$until > format(as_of[1]))
+}
+
+# ---------------------------------------------------------------------------
+# 6-7. Pages and the excerpt
+# ---------------------------------------------------------------------------
+
+passage_text <- function(idx, keys) {
+  if (!nrow(keys)) return(character())
+  # The chunks view slices every document's text before it can filter, which
+  # costs ~300 ms; asking the base tables for the few rows wanted takes ~2.
+  r <- dbGetQuery(idx$con, sprintf(
+    "SELECT e.doc_id, e.chunk_id, d.text[e.start:e.end] AS text
+       FROM embeddings e JOIN documents d ON d.doc_id = e.doc_id
+      WHERE e.doc_id IN (%s) AND e.chunk_id IN (%s)",
+    paste(unique(as.integer(keys$doc_id)), collapse = ","), paste(unique(as.integer(keys$chunk_id)), collapse = ",")))
+  r$text[match(paste(keys$doc_id, keys$chunk_id), paste(r$doc_id, r$chunk_id))]
+}
+
+strip_headers <- function(text) {
+  t <- gsub("[[:space:]]+", " ", text)
+  t <- gsub("(?i)ALL PLAN LETTER \\d{2}-\\d{3}( \\(REVISED\\))?( SUPERSEDES [A-Z0-9 ,&-]+?)? Page \\d+( of \\d+)?", " ", t, perl = TRUE)
+  t <- gsub("(?i)\\bPage \\d+ of \\d+\\b", " ", t, perl = TRUE)
+  gsub(" {2,}", " ", t)
+}
+
+split_sentences <- function(text) {
+  t <- strip_headers(text)
+  s <- unlist(strsplit(t, "(?<=[.;:!?])\\s+(?=[A-Z(•●\\d])|\\s+(?=[•●▪]\\s)", perl = TRUE))
+  s <- trimws(s)
+  s <- s[nchar(s) >= 25]
+  ifelse(nchar(s) > 420, paste0(substr(s, 1, 417), "..."), s)
+}
+
+#' The sentences on the top page that answer the question best: closest in
+#' meaning (one batched embedding call), with shared words as a tie-breaker.
+best_excerpt <- function(idx, question, text, qv = NULL, n = 2) {
+  s <- split_sentences(text)
+  if (!length(s)) return(NULL)
+  terms <- unique(stem_terms(content_terms(question)))
+  lex <- vapply(s, function(x) {
+    st <- stem_terms(content_terms(x))
+    if (!length(terms)) 0 else mean(terms %in% st)
+  }, 0)
+  sem <- rep(0, length(s))
+  if (!is.null(qv)) {
+    sv <- embed_question(s, idx$cfg)
+    if (!is.null(sv) && nrow(sv) == length(s))
+      sem <- as.numeric(sv %*% qv) / (sqrt(rowSums(sv^2)) * sqrt(sum(qv^2)))
+  }
+  score <- sem + 0.3 * lex
+  i <- which.max(score)
+  pick <- i
+  if (n > 1 && i < length(s) && nchar(s[i]) < 160) pick <- c(i, i + 1)
+  paste(s[pick], collapse = " ")
+}
+
+#' A letter's own statement of what it is for, from its first page.
+purpose_excerpt <- function(idx, row) {
+  if (!nrow(row) || !isTRUE(row$in_index)) return(NULL)
+  r <- dbGetQuery(idx$con, sprintf(
+    "SELECT d.text[e.start:e.end] AS text, e.page FROM embeddings e JOIN documents d ON d.doc_id = e.doc_id
+      WHERE e.plan_id = '%s' AND e.policy_number = '%s' AND e.page <= 2 ORDER BY e.page, e.chunk_id LIMIT 4",
+    SEARCH_SOURCE, gsub("'", "''", row$id)))
+  for (i in seq_len(nrow(r))) {
+    s <- split_sentences(r$text[i])
+    hit <- grep("(?i)purpose of this (All Plan Letter|APL|letter)|this (APL|All Plan Letter) (provides|informs|clarifies|establishes)", s, perl = TRUE)
+    if (length(hit)) return(list(id = row$id, page = r$page[i], filename = row$filename,
+                                 html = htmltools::htmlEscape(s[hit[1]])))
+  }
+  NULL
+}
+
+#' A window of passage text around the first question term, terms marked.
+#' Returns HTML: the text and the question are both escaped before the
+#' marks go in.
+highlight <- function(text, question, width = 300, around = TRUE) {
+  terms <- unique(content_terms(question))
+  terms <- terms[nchar(terms) > 2]
+  flat <- strip_headers(text)
+  start <- 1L
+  if (around) {
+    for (t in terms) {
+      p <- regexpr(t, tolower(flat), fixed = TRUE)
+      if (p > 0) { start <- max(1L, p - 90L); break }
+    }
+  }
+  frag <- substr(flat, start, start + width)
+  frag <- htmltools::htmlEscape(frag)
+  for (t in terms) {
+    esc <- gsub("([][{}().^$+*?|\\\\])", "\\\\\\1", stem_terms(t), perl = TRUE)
+    frag <- gsub(sprintf("\\b(%s[a-z]*)", esc), "<mark>\\1</mark>", frag, perl = TRUE, ignore.case = TRUE)
+  }
+  paste0(if (start > 1) "…", frag, if (nchar(flat) > start + width) "…")
+}
+
+# ---------------------------------------------------------------------------
+# The whole search
+# ---------------------------------------------------------------------------
+
+#' Search the letters.
+#'
+#' Returns a list: the question as understood, a `statement` when the
+#' catalog or graph answers it outright, an `excerpt` from the best page,
+#' `letters` (one row per letter, ranked), `passages` (the pages a written
+#' answer may draw on) and a `trace` of timings and decisions for the
+#' evaluation and for debugging. Nothing in it comes from a language model.
+search_letters <- function(question, idx = apl_index(), k = 8, opts = search_opts()) {
+  t_start <- Sys.time()
+  tick <- function() { t <- as.numeric(Sys.time() - t_start) * 1000; t_start <<- Sys.time(); round(t, 1) }
+  q <- trimws(question %||% "")
+  res <- list(question = q, letters = NULL, statement = NULL, excerpt = NULL, passages = NULL,
+              notice = NULL, trace = list())
+  if (!nzchar(q)) return(res)
+  L <- idx$letters
+
+  # 1. understand
+  named <- named_ids(q)
+  known <- intersect(named, L$id)
+  unknown <- setdiff(named, L$id)
+  as_of <- if (isTRUE(opts$use_as_of)) question_as_of(q) else NULL
+  intent <- question_intent(q, known)
+  norm <- if (isTRUE(opts$normalize)) normalize_question(q, idx) else list(text = q, changes = character())
+  res[c("named", "unknown", "as_of", "intent")] <- list(known, unknown, as_of, intent)
+  res$trace$understand_ms <- tick()
+  res$trace$normalized <- norm$text
+  res$trace$changes <- norm$changes
+
+  if (is.null(idx$con)) {
+    res$notice <- "no_index"
+    res$statement <- statement_for(res, idx, NULL)
+    return(res)
+  }
+
+  # 2. retrieve
+  max_issued <- if (!is.null(as_of)) format(as_of[2]) else NULL
+  eligible <- L$id[L$in_index & (is.null(max_issued) | (!is.na(L$issued) & L$issued <= (max_issued %||% "9999")))]
+  qv <- embed_question(norm$text, idx$cfg)
+  if (!is.null(qv)) qv <- qv[1, ]
+  res$trace$embed_ms <- tick()
+  res$trace$embedded <- !is.null(qv)
+  vec <- if (!is.null(qv)) vector_lane(idx, qv, max_issued) else NULL
+  res$trace$vector_ms <- tick()
+
+  acc <- stats::setNames(numeric(), character())
+  best_d <- NA_real_
+  if (!is.null(vec) && nrow(vec)) {
+    vec <- vec[order(vec$d), , drop = FALSE]
+    best_d <- vec$d[1]
+    first <- vec[!duplicated(vec$id), , drop = FALSE]
+    acc <- add_scores(acc, rrf(first$id, opts$k_rrf), opts$w_vector)
+  }
+  tl <- if (opts$w_title > 0) title_lane(idx, norm$text, eligible) else NULL
+  if (length(tl)) acc <- add_scores(acc, rrf(names(tl), opts$k_rrf), opts$w_title)
+  bm <- NULL
+  if (isTRUE(opts$use_bm25) || is.null(vec)) {
+    bm <- bm25_lane(idx, norm$text)
+    if (!is.null(bm)) {
+      if (!is.null(max_issued)) bm <- bm[bm$id %in% eligible, , drop = FALSE]
+      ids <- unique(bm$id)
+      acc <- add_scores(acc, rrf(ids, opts$k_rrf), opts$w_bm25)
+    }
+  }
+  prog <- if (isTRUE(opts$programs)) program_links(idx, q, intent, as_of) else NULL
+  if (length(prog$boost)) {
+    # The program's own letters, current first: a lane like the others.
+    pl <- L[L$id %in% intersect(prog$boost, eligible), , drop = FALSE]
+    pl <- pl[order(pl$status != "current", pl$issued, decreasing = c(FALSE, TRUE), method = "radix"), , drop = FALSE]
+    acc <- add_scores(acc, rrf(pl$id, opts$k_rrf), opts$w_program)
+  }
+  res$programs <- prog
+  res$trace$lexical_ms <- tick()
+  acc <- acc[names(acc) %in% eligible]
+  if (!length(acc) && !length(known)) {
+    res$notice <- "no_match"
+    res$statement <- statement_for(res, idx, NULL)
+    return(res)
+  }
+
+  # 4. what the graph knows
+  base <- acc
+  years <- L$year[match(names(acc), L$id)]
+  span <- max(1, max(L$year, na.rm = TRUE) - 1998)
+  acc <- acc * (1 + opts$recency * pmax(0, years - 1998) / span)
+  if (is.null(as_of)) {
+    # Only when the letter that replaced it is in the index: if DHCS's newer
+    # letter has not been saved yet, the older one is still the best text
+    # there is, and it is shown with its replacement named.
+    stale <- names(acc) %in% idx$replaced_searchable & !names(acc) %in% known
+    acc[stale] <- acc[stale] * opts$superseded_weight
+  } else {
+    out <- !in_force(idx, names(acc), as_of) & !names(acc) %in% known
+    acc[out] <- acc[out] * opts$out_of_force_weight
+  }
+  if (!is.null(idx$graph) && opts$graph_spread > 0 && length(acc)) {
+    seeds <- utils::head(sort(acc, decreasing = TRUE), opts$graph_seeds)
+    act <- spread_activation(idx, seeds, opts$graph_mode)
+    if (!is.null(act)) {
+      a <- act[names(acc)]; a[is.na(a)] <- 0
+      acc <- acc * (1 + opts$graph_spread * a)
+    }
+  }
+  if (!is.null(idx$prior) && opts$graph_prior > 0) {
+    p <- idx$prior[names(acc)]; p[is.na(p)] <- 0
+    acc <- acc * (1 + opts$graph_prior * p)
+  }
+  res$trace$graph_ms <- tick()
+
+  # 5. pins: named letters first, then the letters the question leads to
+  ranked <- names(sort(acc, decreasing = TRUE))
+  # When the question asks what replaced a letter, or what a letter
+  # replaced, the letter that answers it goes first and the named one next.
+  lead <- character()
+  because <- stats::setNames(character(), character())
+  if (isTRUE(opts$pins)) for (id in known) {
+    answer <- character()
+    if (intent %in% c("status", "successor")) {
+      answer <- successors_in_force(idx, id, as_of)
+      because[answer] <- vapply(answer, succession_note, "", idx = idx, old = id)
+    } else if (intent == "lineage") {
+      answer <- idx$supersedes[[id]] %||% character()
+      because[answer] <- sprintf("replaced by %s", id)
+    }
+    lead <- c(lead, answer, id)
+    because[id] <- "named in the question"
+  }
+  if (isTRUE(opts$pins) && length(prog$lead)) {
+    new <- setdiff(prog$lead, lead)
+    lead <- c(lead, new)
+    because[new] <- prog$because[new]
+  }
+  order_ids <- unique(c(lead, ranked))
+  top <- utils::head(order_ids, k)
+  # A superseded letter is followed by the one in force now.
+  inject <- 0
+  out <- character()
+  for (id in top) {
+    out <- c(out, id)
+    if (inject >= 3 || !isTRUE(opts$pins)) next
+    st <- L$status[L$id == id]
+    stale <- if (is.null(as_of)) identical(st, "superseded") else !in_force(idx, id, as_of)
+    if (stale) for (s in successors_in_force(idx, id, as_of)) {
+      if (s %in% out || s %in% top[seq_len(match(id, top))]) next
+      out <- c(out, s); inject <- inject + 1
+      if (is.na(because[s])) because[s] <- succession_note(s, id, idx)
+    }
+  }
+  top <- utils::head(unique(out), k + 3)
+  res$trace$pins_ms <- tick()
+
+  # 6. pages
+  rows <- lapply(top, function(id) {
+    lr <- L[L$id == id, , drop = FALSE]
+    pages <- NULL
+    if (!is.null(vec)) {
+      v <- vec[vec$id == id, , drop = FALSE]
+      v <- v[!duplicated(v$page), , drop = FALSE]
+      pages <- utils::head(v, 3)
+    } else if (!is.null(bm)) {
+      v <- bm[bm$id == id, , drop = FALSE]
+      pages <- utils::head(v[!duplicated(v$page), , drop = FALSE], 3)
+    }
+    data.frame(id = id, title = lr$title, issued = lr$issued, status = lr$status,
+               source_url = lr$source_url %||% NA_character_,
+               until = lr$until, in_index = lr$in_index, filename = lr$filename %||% NA_character_,
+               superseded_by = paste(idx$superseded_by[[id]] %||% character(), collapse = ", "),
+               supersedes = paste(idx$supersedes[[id]] %||% character(), collapse = ", "),
+               because = unname(because[id]) %||% NA_character_,
+               page = if (!is.null(pages) && nrow(pages)) pages$page[1] else NA_integer_,
+               more_pages = if (!is.null(pages) && nrow(pages) > 1) paste(pages$page[-1], collapse = ",") else "",
+               doc_id = if (!is.null(pages) && nrow(pages)) pages$doc_id[1] else NA_integer_,
+               chunk_id = if (!is.null(pages) && nrow(pages)) pages$chunk_id[1] else NA_integer_,
+               d = if (!is.null(pages) && nrow(pages) && !is.null(pages$d)) pages$d[1] else NA_real_,
+               stringsAsFactors = FALSE)
+  })
+  letters <- do.call(rbind, rows)
+  has <- !is.na(letters$doc_id)
+  letters$text <- NA_character_
+  if (any(has)) letters$text[has] <- passage_text(idx, letters[has, c("doc_id", "chunk_id")])
+  letters$snippet <- ifelse(is.na(letters$text), "", vapply(letters$text, function(t)
+    if (is.na(t)) "" else highlight(t, norm$text), "", USE.NAMES = FALSE))
+  letters$score <- round(acc[letters$id], 5)
+  res$letters <- letters
+  res$trace$pages_ms <- tick()
+
+  # The pages a written answer may draw on: the top letters' best pages.
+  res$passages <- letters[has, c("id", "title", "issued", "status", "superseded_by", "page", "text"), drop = FALSE]
+
+  # 7. excerpt and statement
+  res$low_match <- !is.na(best_d) && best_d > opts$low_match && !length(known) && !length(tl)
+  first <- letters[has, , drop = FALSE]
+  purpose <- NULL
+  if (isTRUE(opts$excerpt) && intent %in% c("status", "lineage", "successor") && length(lead) && nrow(first)) {
+    # "Is X still in effect?" is answered by the statement; the passage worth
+    # showing is what the answering letter says it is for.
+    purpose <- purpose_excerpt(idx, letters[letters$id == lead[1], , drop = FALSE])
+    if (!is.null(purpose)) res$excerpt <- purpose
+  }
+  if (is.null(purpose) && isTRUE(opts$excerpt) && nrow(first) && !res$low_match) {
+    ex <- best_excerpt(idx, norm$text, first$text[1], qv)
+    if (!is.null(ex)) res$excerpt <- list(id = first$id[1], page = first$page[1],
+                                          filename = first$filename[1], html = highlight(ex, norm$text, width = 1000, around = FALSE))
+  }
+  res$statement <- statement_for(res, idx, letters)
+  res$trace$excerpt_ms <- tick()
+  res$trace$best_distance <- best_d
+  res$trace$total_ms <- sum(unlist(res$trace[grep("_ms$", names(res$trace))]))
+  res
+}
+
+#' The plain statement that heads the response, when there is one. Built
+#' from the catalog and the graph only, so it is either right or visibly
+#' missing; it is never a guess.
+statement_for <- function(res, idx, letters) {
+  L <- idx$letters
+  newest <- L[nrow(L), , drop = FALSE]
+  label <- function(id) {
+    r <- L[L$id == id, , drop = FALSE]
+    if (!nrow(r)) return(id)
+    sprintf("%s, %s (issued %s)", id, r$title, format(as.Date(r$issued), "%B %e, %Y"))
+  }
+  out <- character()
+  for (u in res$unknown %||% character())
+    out <- c(out, sprintf("There is no %s. The newest letter DHCS lists is %s.", u, label(newest$id)))
+  if (identical(res$notice, "no_index") || identical(res$notice, "no_match")) return(if (length(out)) out)
+
+  for (id in res$named %||% character()) {
+    r <- L[L$id == id, , drop = FALSE]
+    by <- idx$superseded_by[[id]]
+    if (res$intent == "lineage") {
+      prev <- idx$supersedes[[id]]
+      out <- c(out, if (length(prev)) sprintf("%s replaced %s.", id, paste(vapply(prev, label, ""), collapse = "; "))
+                    else sprintf("No earlier letter is recorded as replaced by %s.", id))
+    } else if (length(by)) {
+      now <- successors_in_force(idx, id)
+      out <- c(out, sprintf("%s is no longer in effect. It was superseded by %s%s.", id,
+        paste(by, collapse = " and "), if (!is.na(r$until)) paste0(" on ", format(as.Date(r$until), "%B %e, %Y")) else ""))
+      if (length(now) && !identical(sort(now), sort(by)))
+        out <- c(out, sprintf("The letter in force now is %s.", paste(vapply(now, label, ""), collapse = "; ")))
+    } else if (res$intent == "status") {
+      out <- c(out, sprintf("%s is current: no later letter supersedes it.", label(id)))
+    }
+  }
+  out <- c(out, res$programs$statements)
+  if (!is.null(res$as_of) && !is.null(letters) && nrow(letters)) {
+    top <- letters$id[1]
+    r <- L[L$id == top, , drop = FALSE]
+    out <- c(out, sprintf("Showing letters in force %s. Best match: %s%s.", as_of_text(res$as_of), label(top),
+      if (!is.na(r$until)) sprintf(", in force until %s", format(as.Date(r$until), "%B %e, %Y")) else ", still in force"))
+  } else if (res$intent %in% c("lookup", "successor") && !length(res$named) && !length(res$programs$statements) &&
+             !is.null(letters) && nrow(letters) && !isTRUE(res$low_match)) {
+    top <- letters$id[1]
+    r <- L[L$id == top, , drop = FALSE]
+    out <- c(out, sprintf("Best match: %s. %s", label(top),
+      if (r$status == "current") "It is current."
+      else sprintf("It was superseded by %s.", paste(idx$superseded_by[[top]], collapse = " and "))))
+  }
+  if (isTRUE(res$low_match))
+    out <- c(out, "No letter speaks to this directly. The closest passages are below; check them before relying on them.")
+  if (length(out)) out
+}
+
+#' Print a search result to the console.
+print_search <- function(res) {
+  cat("Q:", res$question, "\n")
+  if (length(res$trace$changes)) cat("  understood as:", res$trace$normalized, "(", paste(res$trace$changes, collapse = "; "), ")\n")
+  for (s in res$statement %||% character()) cat(" >", s, "\n")
+  if (!is.null(res$excerpt)) cat(" \"", gsub("<[^>]+>", "", res$excerpt$html), "\" (", res$excerpt$id, ", page ", res$excerpt$page, ")\n", sep = "")
+  if (!is.null(res$letters)) for (i in seq_len(nrow(res$letters))) {
+    r <- res$letters[i, ]
+    cat(sprintf("  %d. %s  %s  [%s%s]%s  p.%s\n", i, r$id, substr(r$title, 1, 70), r$status,
+                if (nzchar(r$superseded_by)) paste(" by", r$superseded_by) else "",
+                if (!is.na(r$because)) paste0("  (", r$because, ")") else "", r$page))
+  }
+  cat(sprintf("  %.0f ms\n", res$trace$total_ms %||% 0))
+  invisible(res)
+}

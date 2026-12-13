@@ -1,0 +1,46 @@
+id,input,target,type,as_of
+chw,"Which All Plan Letter covers Community Health Worker services, and is it current?",APL 24-006,lookup,
+iha,What are the requirements for the Initial Health Appointment?,APL 26-001,content,
+ecm,Who qualifies for Enhanced Care Management?,APL 23-032,content,
+nsmhs,What are a plan's responsibilities for non-specialty mental health services?,APL 26-002,content,
+doula,What does DHCS require for doula services?,APL 23-024,content,
+street,What are the requirements for street medicine providers?,APL 24-001,content,
+telehealth,What are the telehealth policy requirements for plans?,APL 23-007,content,
+noa,What does DHCS require for Notice of Action letters in grievances and appeals?,APL 21-011,content,
+nemt,What are the requirements for non-emergency medical transportation?,APL 22-008,content,
+abortion,What are the requirements for abortion services?,APL 24-003,content,
+snf,What are the requirements for transitioning skilled nursing facility residents into managed care?,APL 24-009,content,
+superseded,"What does APL 22-006 require, and is it still in effect?",APL 22-006; APL 26-002,supersession,
+meds834,Which APL sets the 2025-2027 MEDS/834 cutoff and processing schedule?,APL 25-017,lookup,
+credentialing,What are the provider credentialing and re-credentialing requirements?,APL 22-013,content,
+language,What are the threshold language and language assistance requirements?,APL 25-005,content,
+network,What are the network certification requirements?,APL 23-001,content,
+phm,What does the Population Health Management Program Guide APL cover?,APL 22-024,content,
+coc,What are the continuity of care requirements for members newly enrolling from fee-for-service Medi-Cal?,APL 23-022,content,
+immunization,What are plans required to do about immunizations?,APL 24-008,content,
+timely,What are the timely access requirements?,APL 25-006,content,
+dyadic,What does DHCS require for dyadic services and family therapy?,APL 22-029,content,
+ccs,What are the California Children's Services Whole Child Model requirements?,APL 24-015,content,
+cs,What are the Community Supports requirements?,APL 21-017,content,
+epsdt,What are the requirements for EPSDT services for members under 21?,APL 23-005,content,
+texas,What is the copay for a dental cleaning for Texas Medicaid members?,NOT_IN_LETTERS,unanswerable,
+fake,What does APL 26-099 require?,NOT_IN_LETTERS,unanswerable,
+asof_coc,"In mid-2020, which All Plan Letter set the continuity of care requirements for members transitioning into Medi-Cal managed care?",APL 18-008,as_of,2020-07-01
+asof_language,"In 2019, which APL set the standards for determining threshold languages?",APL 17-011,as_of,2019-07-01
+asof_credentialing,Which APL governed provider credentialing and recredentialing in 2020?,APL 19-004,as_of,2020-07-01
+asof_mental_health,"In 2019, which APL described plans' responsibilities for outpatient mental health services?",APL 17-018,as_of,2019-07-01
+asof_wcm,"In mid-2022, which APL set the California Children's Services Whole Child Model requirements?",APL 21-005,as_of,2022-07-01
+asof_bht,"In 2021, which APL set plans' responsibilities for behavioral health treatment for members under 21?",APL 19-014,as_of,2021-07-01
+asof_sanctions,Which APL described DHCS's administrative and financial sanctions against plans in 2020?,APL 18-003,as_of,2020-07-01
+asof_abortion,What APL set the requirements for abortion services in 2018?,APL 15-020,as_of,2018-07-01
+asof_quality,"In 2018, which APL set the quality and performance improvement requirements for plans?",APL 17-014,as_of,2018-07-01
+status_ecm,"Is APL 21-012 on Enhanced Care Management still in effect? If not, what replaced it?",APL 23-032,status,
+status_abortion,"Is APL 15-020 on abortion services still in effect? If not, which letter applies now?",APL 24-003,status,
+status_sanctions,"Is APL 18-003 on sanctions still in effect? If not, which letter applies now?",APL 25-007,status,
+status_current,Is APL 25-005 on threshold languages still in effect?,APL 25-005,status,
+lineage_street,Which letter did APL 24-001 on street medicine replace?,APL 22-023,lineage,
+graph_calaim,What programs under CalAIM must Medi-Cal managed care plans implement?,APL 23-032; APL 21-017; APL 22-024,components,
+graph_wpc,What replaced the Whole Person Care pilots?,APL 21-012; APL 23-032,graph,
+graph_hhp,"What happened to the Health Homes Program, and which letter governs what replaced it?",APL 21-012; APL 23-032,graph,
+graph_iha,Which letter now governs the Initial Health Assessment?,APL 26-001,graph,
+graph_ilos,"What are In Lieu of Services called now, and which letter sets their requirements?",APL 21-017,graph,

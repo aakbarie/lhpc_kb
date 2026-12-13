@@ -17,3 +17,6 @@ data/
 
 # Python bytecode
 __pycache__/
+
+# Per-run evaluation output (the README records the numbers)
+eval/results/

@@ -1,0 +1,147 @@
+# Programs: how Medi-Cal programs nest, succeed one another and were renamed.
+#
+# Carried over from apl_agent (v2/programs.yml). Search reads it to answer
+# questions the letters' text alone answers badly: "what replaced Whole Person
+# Care", "what are In Lieu of Services called now", "what does CalAIM include".
+# Each program's letters are the letters whose titles name it.
+#
+# Every link cites the letter and page that states it. Links no letter in the corpus states are
+# marked needs_source: true; check them before relying on them.
+#
+#   name          the program's name, matched in questions and in letter titles
+#   pattern       a regex to match as well (case-insensitive), for abbreviations and variants
+#   part_of       the initiative or program this is a component of
+#   start / end   when it applied (YYYY-MM-DD), with the letter that says so in evidence
+#   not_before    letters issued before this date can't be ABOUT it (its name didn't exist yet)
+#   replaces      programs it took over from
+#   formerly      earlier names for the same program
+#
+# Not components of CalAIM, per the letters: Street Medicine "directly aligns with" CalAIM's goals
+# (APL 22-023 p.1); Dyadic Services are "separate and distinct from" CalAIM's Community Supports
+# (APL 22-029 p.5); Community Health Workers, Doula Services, Medi-Cal Rx, the Whole Child Model and
+# the Housing and Homelessness Incentive Program are never tied to CalAIM in any letter's text.
+
+programs:
+  - name: CalAIM
+    kind: initiative
+    full_name: California Advancing and Innovating Medi-Cal
+    not_before: "2019-10-29"
+    start: "2022-01-01"
+    evidence:
+      - "APL 21-012 p.1: DHCS released its CalAIM proposal on October 29, 2019"
+      - "APL 21-012 p.1: implementation originally scheduled for January 1, 2021, postponed due to COVID-19"
+      - "APL 21-016 p.1: Effective January 1, 2022, DHCS will implement the CalAIM Incentive Payment Program"
+
+  # ---------- CalAIM components ----------
+
+  - name: Enhanced Care Management
+    part_of: CalAIM
+    not_before: "2019-10-29"
+    start: "2022-01-01"
+    replaces: [Whole Person Care, Health Homes Program]
+    evidence:
+      - "APL 21-016 p.1: the ECM and Community Supports programs implemented by the CalAIM initiative"
+      - "APL 21-012 p.1: available statewide through the managed care delivery system starting January 1, 2022"
+      - "APL 21-012 p.1: ECM will build on the Whole Person Care (WPC) Pilots and Health Homes Program (HHP)"
+
+  - name: Community Supports
+    part_of: CalAIM
+    formerly: [In Lieu of Services]
+    evidence:
+      - "APL 21-016 p.1: Community Supports (In Lieu of Services [ILOS]) programs implemented by the CalAIM initiative"
+      - "APL 21-017 p.1: Community Supports, previously referred to as In Lieu of Services"
+
+  - name: Incentive Payment Program
+    pattern: '\bIncentive Payment Program\b'  # not IPP: in ICF/DD letters that's an Individual Program Plan
+    part_of: CalAIM
+    not_before: "2019-10-29"
+    start: "2022-01-01"
+    evidence:
+      - "APL 21-016 p.1: Effective January 1, 2022, DHCS will implement the CalAIM Incentive Payment Program"
+
+  - name: Population Health Management
+    part_of: CalAIM
+    not_before: "2019-10-29"
+    start: "2023-01-01"
+    evidence:
+      - "APL 22-024 p.1: As part of the CalAIM initiative ... Effective January 1, 2023, MCPs are required to establish a comprehensive PHM Program"
+
+  - name: Initial Health Appointment
+    part_of: Population Health Management
+    not_before: "2022-12-01"
+    start: "2023-01-01"
+    replaces: [Initial Health Assessment]
+    evidence:
+      - "APL 22-030 p.1: Effective January 1, 2023, 'Initial Health Appointment' replaces the previously used term, 'Initial Health Assessment'"
+      - "APL 22-030 p.1: footnote to the DHCS Population Health Management page"
+
+  - name: Mandatory Managed Care Enrollment
+    pattern: '\bMandatory Managed Care Enrollment\b|\bMMCE\b'
+    part_of: CalAIM
+    not_before: "2019-10-29"
+    start: "2022-01-01"
+    evidence:
+      - "APL 21-015 p.1: Mandatory Managed Care Enrollment (MMCE) provisions of the CalAIM initiative"
+      - "APL 21-015 p.2: Effective no sooner than January 1, 2022 (non-dual populations); January 1, 2023 (dual populations)"
+
+  - name: Long-Term Care Benefit Standardization
+    pattern: '\b(?:LTC|Long[- ]Term Care)\)?\s+benefit\s+standardization\b|\bLTC\s+carve[- ]in\b'
+    part_of: CalAIM
+    not_before: "2019-10-29"
+    start: "2023-01-01"
+    evidence:
+      - "APL 22-018 p.1: SNF LTC Benefit Standardization provisions of the CalAIM initiative"
+      - "APL 22-018 p.1: Effective January 1, 2023, DHCS will require most non-dual and dual LTC Members (to enroll in MCPs)"
+
+  - name: No Wrong Door
+    pattern: '\bNo Wrong Door\b|\bNWD\b'
+    part_of: CalAIM
+    not_before: "2019-10-29"
+    evidence:
+      - "APL 22-005 p.1: CalAIM includes a suite of changes to the Medi-Cal behavioral health system"
+      - "APL 24-012 p.3: DHCS' CalAIM initiative's No Wrong Door Policy"
+
+  - name: Screening and Transition of Care Tools
+    pattern: '\bScreening and Transition of Care Tools?\b'
+    part_of: CalAIM
+    not_before: "2019-10-29"
+    evidence:
+      - "APL 22-028 p.1: DHCS CalAIM initiative for 'Screening and Transition of Care Tools for Medi-Cal Mental Health Services'"
+
+  - name: Justice-Involved Reentry
+    part_of: CalAIM
+    evidence:
+      - "APL 25-014 p.3: Policy and Operational Guide for Planning and Implementing the CalAIM JI Initiative"
+    # No not_before: the pattern also matches older letters about incarcerated members.
+
+  - name: Dual Eligible Special Needs Plans
+    part_of: CalAIM
+    replaces: [Cal MediConnect / CCI]
+    needs_source: true
+    # The 2023 move of Cal MediConnect members into D-SNPs is a CalAIM transition, but no APL in the
+    # corpus says so. Dual Plan Letters, which aren't collected yet, may.
+
+  # ---------- programs these replaced ----------
+
+  - name: Whole Person Care
+    pattern: '\bWhole Person Care\b|\bWPC Pilots?\b'
+    end: "2021-12-31"
+    evidence:
+      - "APL 21-012 p.1: The WPC Pilots and HHP are scheduled to conclude on December 31, 2021"
+
+  - name: Health Homes Program
+    pattern: '\bHealth Homes? Program\b|\bHHP\b'
+    end: "2021-12-31"
+    evidence:
+      - "APL 21-012 p.1: The WPC Pilots and HHP are scheduled to conclude on December 31, 2021"
+
+  - name: Initial Health Assessment
+    pattern: '\bInitial Health Assessments?\b'
+    end: "2022-12-31"
+    evidence:
+      - "APL 22-030 p.1: Effective January 1, 2023, 'Initial Health Appointment' replaces the previously used term"
+
+  - name: Cal MediConnect / CCI
+    not_before: "2012-01-01"
+    end: "2022-12-31"
+    needs_source: true
