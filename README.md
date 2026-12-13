@@ -70,11 +70,15 @@ at worst, with the query embedded locally. Most of it (about 200 ms) is
 choosing the quoted sentence, which embeds the candidate sentences from three
 pages; the ranking itself takes under 70 ms.
 
-These questions came from an earlier project and suit the search well.
-Role-based acceptance testing ([docs/uat](docs/uat/README.md)) found
-everyday wordings it handles less well, such as "can a member keep seeing
-their old doctor", which does not reach the continuity-of-care letter. A
-harder question set is the next measure to build.
+These questions came from an earlier project and use DHCS's own words, so
+they suit the search well. A harder set ([eval/hard](eval/hard/README.md))
+has 102 questions written the way clinic, call-centre and plan staff ask, each
+answer tied to its page, sharing 10% of their words with the letter's title
+against 55% here. On it the shipped search ranks the right letter first 41%
+of the time (45% counting other letters judged to answer), finds it in the
+first eight 80% of the time, and the quote contains the answer 17% of the
+time. Title BM25, which costs nothing above, takes first place away from 19
+of those questions; fusing more embedding models helps.
 
 What the numbers say:
 
