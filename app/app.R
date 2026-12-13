@@ -26,6 +26,10 @@ addResourcePath("letters", PDF_DIR)
 READY <- kb_readiness(CFG)
 readiness_report(READY)
 IDX <- apl_index(CFG)
+# Re-read when ingest or build_graph rewrites the index or graph, so a
+# running app picks up new letters without a restart.
+index_stamp <- function() paste(file.mtime(c(CFG$store_path, graph_path(CFG))), collapse = "|")
+current_index <- function() { IDX <<- apl_index(CFG); IDX }
 if (ready(READY, "embed")) invisible(embed_question("warm up", CFG))   # load the model now, not on the first search
 
 EXAMPLES <- c(
@@ -51,7 +55,7 @@ open_link <- function(id, page, label, filename) {
          `data-page` = as.integer(page %||% 1), label)
 }
 
-fmt_date <- function(d) if (is.na(d) || !nzchar(d)) "" else trimws(format(as.Date(d), "%b %e, %Y"))
+fmt_date <- function(d) if (is.na(d) || !nzchar(d)) "" else sub(" 0", " ", format(as.Date(d), "%b %d, %Y"))
 
 status_badge <- function(r, as_of = NULL) {
   if (!is.null(as_of)) {
@@ -90,7 +94,8 @@ letter_item <- function(r, res, i) {
     div(class = "result-meta",
       span(paste("Issued", fmt_date(r$issued))),
       if (!is.na(r$because)) span(class = "because", r$because),
-      if (nzchar(r$supersedes)) span(paste("Replaces", r$supersedes))),
+      if (nzchar(r$supersedes) && (is.na(r$because) || !grepl(r$supersedes, r$because, fixed = TRUE)))
+        span(paste("Replaces", r$supersedes))),
     if (isTRUE(r$in_index) && nzchar(r$snippet)) p(class = "snippet", HTML(r$snippet)),
     if (!isTRUE(r$in_index)) p(class = "snippet missing",
       "This letter is not in the index yet. ",
@@ -143,7 +148,11 @@ viewer_ui <- function(id, page) {
   url <- letter_url(r$filename, page)
   # A query string that changes with each open makes the frame reload, so a
   # second page of the same letter actually jumps there.
+  # The cache-buster makes a second click on the same letter jump to the new
+  # page; navpanes=0 keeps the browser's thumbnail rail from taking a third
+  # of the frame.
   src <- sub("#", sprintf("?v=%s#", format(as.numeric(Sys.time()) * 1000, scientific = FALSE)), url, fixed = TRUE)
+  src <- paste0(src, "&navpanes=0&view=FitH")
   div(class = "viewer-card",
     div(class = "viewer-head",
       div(class = "viewer-title", strong(id), span(r$title)),
@@ -269,8 +278,8 @@ server <- function(input, output, session) {
   result <- reactive({
     q <- query()
     req(nzchar(q))
-    search_letters(q, IDX)
-  }) |> bindCache(query())
+    search_letters(q, current_index())
+  }) |> bindCache(query(), index_stamp())
 
   # The address bar carries the question, so a search can be shared as a link.
   observe({

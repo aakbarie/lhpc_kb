@@ -66,10 +66,21 @@ SEARCH_OPTS <- list(
   low_match = 0.42,         # best passage further than this: say nothing matched well
   use_as_of = TRUE,         # a question about a past date filters to letters issued by then
   pins = TRUE,              # named letters first; a superseded letter is followed by its successor
+  vector_lanes = "main",    # which embedding lanes to fuse (see VECTOR_LANES)
   programs = TRUE,          # the program map: replacements, renamings, initiative components
   w_program = 1,
   excerpt = TRUE
 )
+
+#' Vector lanes. "main" is the index's own embeddings (nomic-embed-text, as
+#' ingested). Others are side tables written by scripts/embed_experiment.R,
+#' each with the query prefix its model's card asks for. Any of them can be
+#' used alone or fused with the rest, which is how a second model is scored
+#' before anyone rebuilds the index around it.
+VECTOR_LANES <- list(
+  main = list(model = NULL, query_prefix = ""),
+  "nomic-prefixed" = list(model = "nomic-embed-text", query_prefix = "search_query: "),
+  gemma = list(model = "embeddinggemma-2:270m-nvfp4-text", query_prefix = "task: search result | query: "))
 
 search_opts <- function(...) {
   o <- utils::modifyList(SEARCH_OPTS, list(...))
@@ -301,7 +312,7 @@ program_links <- function(idx, q, intent, as_of = NULL) {
         id <- program_letter(idx, idx$programs[[s]], as_of)
         lead(id, sprintf("%s replaced %s", s, n))
       }
-      ended <- if (!is.null(p$end)) sprintf(" ended %s;", trimws(format(as.Date(p$end), "%B %e, %Y"))) else ""
+      ended <- if (!is.null(p$end)) sprintf(" ended %s;", long_date(p$end)) else ""
       say(sprintf("%s%s %s replaced it.", n, ended, paste(p$replaced_by, collapse = " and ")),
           unlist(p$evidence) %||% unlist(idx$programs[[p$replaced_by[1]]]$evidence))
     }
@@ -452,7 +463,7 @@ question_as_of <- function(q, today = Sys.Date()) {
 }
 
 as_of_text <- function(as_of) {
-  if (as_of[1] == as_of[2]) paste("on", format(as_of[1], "%B %e, %Y"))
+  if (as_of[1] == as_of[2]) paste("on", long_date(as_of[1]))
   else if (format(as_of[1], "%m-%d") == "01-01" && format(as_of[2], "%m-%d") == "12-31" &&
            format(as_of[1], "%Y") == format(as_of[2], "%Y")) paste("in", format(as_of[1], "%Y"))
   else paste("between", format(as_of[1]), "and", format(as_of[2]))
@@ -524,9 +535,9 @@ normalize_question <- function(q, idx, short_words = 3) {
 #' (keep_alive = -1): reloading it costs most of a second on every search
 #' that follows a pause. NULL when no embedder answers; search then runs on
 #' titles (and BM25, if enabled) alone.
-embed_question <- function(text, cfg) {
-  if (identical(cfg$embed_provider, "ollama")) {
-    model <- if (nzchar(cfg$embed_model)) cfg$embed_model else "nomic-embed-text"
+embed_question <- function(text, cfg, model = NULL) {
+  if (identical(cfg$embed_provider, "ollama") || !is.null(model)) {
+    model <- model %||% (if (nzchar(cfg$embed_model)) cfg$embed_model else "nomic-embed-text")
     r <- tryCatch(
       httr2::request(paste0(sub("/+$", "", cfg$ollama_base_url), "/api/embed")) |>
         httr2::req_body_json(list(model = model, input = as.list(text), keep_alive = -1)) |>
@@ -548,6 +559,22 @@ vector_lane <- function(idx, qv, max_issued = NULL) {
   dbGetQuery(idx$con, sprintf(
     "SELECT doc_id, chunk_id, policy_number AS id, page, array_cosine_distance(embedding, %s) AS d
        FROM chunks WHERE %s", lit, where))
+}
+
+#' The same scan over an experiment's side table, attached read-only.
+experiment_lane <- function(idx, tag, qv, max_issued = NULL) {
+  path <- file.path(dirname(idx$cfg$store_path), "experiments", paste0(tag, ".duckdb"))
+  if (!file.exists(path)) return(NULL)
+  alias <- paste0("x_", gsub("[^a-z0-9]", "_", tolower(tag)))
+  have <- dbGetQuery(idx$con, "SELECT database_name FROM duckdb_databases()")$database_name
+  if (!alias %in% have) dbExecute(idx$con, sprintf("ATTACH '%s' AS %s (READ_ONLY)", path, alias))
+  lit <- paste0("[", paste(sprintf("%.7g", qv), collapse = ","), "]::FLOAT[", length(qv), "]")
+  where <- sprintf("e.plan_id = '%s'", SEARCH_SOURCE)
+  if (!is.null(max_issued)) where <- paste0(where, sprintf(" AND e.date_published <= '%s'", max_issued))
+  dbGetQuery(idx$con, sprintf(
+    "SELECT x.doc_id, x.chunk_id, e.policy_number AS id, e.page, array_cosine_distance(x.embedding, %s) AS d
+       FROM %s.emb x JOIN embeddings e ON e.doc_id = x.doc_id AND e.chunk_id = x.chunk_id WHERE %s",
+    lit, alias, where))
 }
 
 #' BM25 over titles. Each title is short, so this is mostly IDF: a rare
@@ -698,8 +725,35 @@ split_sentences <- function(text) {
   t <- strip_headers(text)
   s <- unlist(strsplit(t, "(?<=[.;:!?])\\s+(?=[A-Z(•●\\d])|\\s+(?=[•●▪]\\s)", perl = TRUE))
   s <- trimws(s)
-  s <- s[nchar(s) >= 25]
+  s <- s[nchar(s) >= 25 & !garbled(s)]
   ifelse(nchar(s) > 420, paste0(substr(s, 1, 417), "..."), s)
+}
+
+#' "April 8, 2021": no padded day, on every platform.
+long_date <- function(d) sub(" 0?([0-9]+),", " \\1,", format(as.Date(d), "%B %d, %Y"))
+
+#' Text extracted from a revised letter whose struck-through words sit on
+#' top of the new ones: the two layers interleave ("clarifies the (MCPs) of
+#' the updated dataset ... threshold andand clarifies"). Such a sentence is
+#' not quoted. Signs: the same three words recurring within one sentence,
+#' and words fused together ("andand", "inSection").
+garbled <- function(s) {
+  vapply(s, function(x) {
+    w <- tolower(strsplit(gsub("[^A-Za-z0-9 ]", " ", x), "\\s+")[[1]])
+    w <- w[nzchar(w)]
+    # A legitimate sentence may repeat a phrase once or twice ("W&I section
+    # 14197.7(e) ... W&I section 14197.7(g)"); overlaid layers repeat many.
+    n_rep <- 0; rep3 <- 0
+    if (length(w) >= 12) {
+      tri <- paste(head(w, -2), w[-c(1, length(w))], w[-(1:2)])
+      n_rep <- length(tri) - length(unique(tri))
+      rep3 <- n_rep / length(tri)
+    }
+    toks <- strsplit(x, "\\s+")[[1]]
+    fused <- sum(grepl("^[a-z]{2,}[A-Z][a-z]{2,}$", toks)) +
+             sum(grepl("^([a-z]{2,4})\\1$", toks) & !toks %in% c("papa", "mama"))
+    (n_rep >= 4 && rep3 > 0.12) || fused >= 2
+  }, logical(1), USE.NAMES = FALSE)
 }
 
 #' The sentences on the top page that answer the question best: closest in
@@ -805,21 +859,26 @@ search_letters <- function(question, idx = apl_index(), k = 8, opts = search_opt
   # 2. retrieve
   max_issued <- if (!is.null(as_of)) format(as_of[2]) else NULL
   eligible <- L$id[L$in_index & (is.null(max_issued) | (!is.na(L$issued) & L$issued <= (max_issued %||% "9999")))]
-  qv <- embed_question(norm$text, idx$cfg)
-  if (!is.null(qv)) qv <- qv[1, ]
-  res$trace$embed_ms <- tick()
-  res$trace$embedded <- !is.null(qv)
-  vec <- if (!is.null(qv)) vector_lane(idx, qv, max_issued) else NULL
-  res$trace$vector_ms <- tick()
-
+  # Meaning: one or more embedding lanes, each ranked and fused. The first
+  # lane's distances also choose each letter's best page.
   acc <- stats::setNames(numeric(), character())
   best_d <- NA_real_
-  if (!is.null(vec) && nrow(vec)) {
-    vec <- vec[order(vec$d), , drop = FALSE]
-    best_d <- vec$d[1]
-    first <- vec[!duplicated(vec$id), , drop = FALSE]
+  vec <- NULL; qv <- NULL
+  for (lane in opts$vector_lanes) {
+    spec <- VECTOR_LANES[[lane]]
+    if (is.null(spec)) next
+    v_q <- embed_question(paste0(spec$query_prefix, norm$text), idx$cfg, spec$model)
+    if (is.null(v_q)) next
+    v_q <- v_q[1, ]
+    v <- if (identical(lane, "main")) vector_lane(idx, v_q, max_issued) else experiment_lane(idx, lane, v_q, max_issued)
+    if (is.null(v) || !nrow(v)) next
+    v <- v[order(v$d), , drop = FALSE]
+    if (is.null(vec)) { vec <- v; qv <- v_q; best_d <- v$d[1] }
+    first <- v[!duplicated(v$id), , drop = FALSE]
     acc <- add_scores(acc, rrf(first$id, opts$k_rrf), opts$w_vector)
   }
+  res$trace$embedded <- !is.null(qv)
+  res$trace$vector_ms <- tick()
   tl <- if (opts$w_title > 0) title_lane(idx, norm$text, eligible) else NULL
   if (length(tl)) acc <- add_scores(acc, rrf(names(tl), opts$k_rrf), opts$w_title)
   bm <- NULL
@@ -987,7 +1046,7 @@ statement_for <- function(res, idx, letters) {
   label <- function(id) {
     r <- L[L$id == id, , drop = FALSE]
     if (!nrow(r)) return(id)
-    sprintf("%s, %s (issued %s)", id, r$title, format(as.Date(r$issued), "%B %e, %Y"))
+    sprintf("%s, %s (issued %s)", id, r$title, long_date(r$issued))
   }
   out <- character()
   for (u in res$unknown %||% character())
@@ -1004,7 +1063,7 @@ statement_for <- function(res, idx, letters) {
     } else if (length(by)) {
       now <- successors_in_force(idx, id)
       out <- c(out, sprintf("%s is no longer in effect. It was superseded by %s%s.", id,
-        paste(by, collapse = " and "), if (!is.na(r$until)) paste0(" on ", format(as.Date(r$until), "%B %e, %Y")) else ""))
+        paste(by, collapse = " and "), if (!is.na(r$until)) paste0(" on ", long_date(r$until)) else ""))
       if (length(now) && !identical(sort(now), sort(by)))
         out <- c(out, sprintf("The letter in force now is %s.", paste(vapply(now, label, ""), collapse = "; ")))
     } else if (res$intent == "status") {
@@ -1016,7 +1075,7 @@ statement_for <- function(res, idx, letters) {
     top <- letters$id[1]
     r <- L[L$id == top, , drop = FALSE]
     out <- c(out, sprintf("Showing letters in force %s. Best match: %s%s.", as_of_text(res$as_of), label(top),
-      if (!is.na(r$until)) sprintf(", in force until %s", format(as.Date(r$until), "%B %e, %Y")) else ", still in force"))
+      if (!is.na(r$until)) sprintf(", in force until %s", long_date(r$until)) else ", still in force"))
   } else if (res$intent %in% c("lookup", "successor") && !length(res$named) && !length(res$programs$statements) &&
              !is.null(letters) && nrow(letters) && !isTRUE(res$low_match)) {
     top <- letters$id[1]

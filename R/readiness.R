@@ -126,12 +126,15 @@ kb_readiness <- function(cfg = kb_config()) {
     have <- vapply(seq_len(nrow(docs)), function(i) file.exists(file.path(cfg$pdf_dir, "dhcs_apl",
       paste0(safe_name(paste(docs$policy_number[i], docs$title[i])), ".pdf"))), logical(1))
     lacking <- docs[!have & !nzchar(docs$archive_url), , drop = FALSE]
-    newest <- if (nrow(lacking)) max(lacking$date_published) else ""
     rows$apl_current <- readiness_row("apl_current", "Newest letters",
-      if (!nrow(lacking)) "ok" else "missing",
+      if (!nrow(lacking)) "ok" else "behind",
       if (!nrow(lacking)) sprintf("every letter DHCS lists is here (%d)", sum(have))
-      else sprintf("%d letter(s) DHCS lists are not here, the newest issued %s (%s)",
-                   nrow(lacking), newest, paste(utils::head(rev(sort(lacking$policy_number)), 3), collapse = ", ")),
+      else {
+        top <- lacking[order(lacking$date_published, lacking$policy_number, decreasing = TRUE), ][1, ]
+        sprintf("%d letter%s DHCS has issued %s not indexed yet; the newest is %s, issued %s",
+                nrow(lacking), if (nrow(lacking) == 1) "" else "s", if (nrow(lacking) == 1) "is" else "are",
+                top$policy_number, format(as.Date(top$date_published), "%b %d, %Y"))
+      },
       "Search cannot draw on these letters. A letter they replace still shows as superseded, by name.",
       "Save the PDFs from DHCS into data/inbox/, then fetch_all(\"dhcs_apl\") and ingest_all(). python3 scripts/refresh_apl_manifest.py lists the links.")
   }
@@ -156,27 +159,35 @@ ready <- function(r, id) isTRUE(r$status[r$id == id] == "ok")
 #' from a terminal sees the same facts as someone looking at the banner.
 readiness_report <- function(r, app = "search") {
   miss <- r[r$status == "missing", ]
-  if (!nrow(miss)) {
-    message("[", app, "] readiness: all components present.")
-    return(invisible(r))
-  }
-  message("[", app, "] readiness: ", nrow(miss), " of ", nrow(r),
-          " components missing. The app will run with reduced features.")
+  behind <- r[r$status == "behind", ]
+  if (!nrow(miss)) message("[", app, "] readiness: all components present.")
+  else message("[", app, "] readiness: ", nrow(miss), " of ", nrow(r),
+               " components missing. The app will run with reduced features.")
   for (i in seq_len(nrow(miss)))
     message(sprintf("  ! %-26s %s\n      fix: %s", miss$label[i], miss$detail[i], miss$fix[i]))
+  for (i in seq_len(nrow(behind)))
+    message(sprintf("  ~ %-26s %s\n      fix: %s", behind$label[i], behind$detail[i], behind$fix[i]))
   invisible(r)
 }
 
 # --- UI ----------------------------------------------------------------------
 
-#' One line across the top of the app. NULL when nothing is missing.
+#' One line across the top of the app. A missing component is a warning:
+#' some feature is off. Letters DHCS has issued that are not indexed yet is
+#' a notice: everything works, but the newest guidance cannot be searched,
+#' and a reader should know that. NULL when neither applies.
 readiness_banner <- function(r) {
   miss <- r[r$status == "missing", ]
-  if (!nrow(miss)) return(NULL)
-  shiny::div(class = "alert alert-warning py-2 px-3 mb-3 d-flex justify-content-between gap-3 small",
-    role = "status",
+  behind <- r[r$status == "behind", ]
+  if (nrow(miss)) return(shiny::div(
+    class = "alert alert-warning py-2 px-3 mb-3 d-flex justify-content-between gap-3 small", role = "status",
     shiny::div(shiny::strong("Reduced mode. "), paste0("Missing: ", paste(miss$label, collapse = ", "), ".")),
-    shiny::actionLink("show_status", "Details"))
+    shiny::actionLink("show_status", "Details")))
+  if (nrow(behind)) return(shiny::div(
+    class = "alert alert-light border py-2 px-3 mb-3 d-flex justify-content-between gap-3 small", role = "status",
+    shiny::div(shiny::strong("Not yet searchable. "), paste0(behind$detail[1], ".")),
+    shiny::actionLink("show_status", "Details")))
+  NULL
 }
 
 #' Inline notice shown where a feature would have been.
@@ -192,8 +203,8 @@ readiness_notice <- function(r, id, what = NULL) {
 readiness_panel <- function(r) {
   badge <- function(s) shiny::span(
     class = paste("badge", switch(s, ok = "text-bg-success", missing = "text-bg-warning",
-                                  optional = "text-bg-secondary")),
-    switch(s, ok = "ready", missing = "missing", optional = "optional"))
+                                  behind = "text-bg-info", optional = "text-bg-secondary")),
+    switch(s, ok = "ready", missing = "missing", behind = "behind", optional = "optional"))
   shiny::tagList(
     shiny::p(class = "small text-body-secondary",
       "What this installation has built, and what each missing piece costs. ",

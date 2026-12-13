@@ -76,6 +76,16 @@ configs <- list(
   "  graph spread 1.0"       = search_opts(graph_spread = 1, excerpt = FALSE),
   "  + citation prior 0.2"   = search_opts(graph_prior = 0.2, excerpt = FALSE),
   "  without passage BM25"   = search_opts(use_bm25 = FALSE, excerpt = FALSE))
+# Other embedding models, alone and fused with the index's own (needs
+# scripts/embed_experiment.R to have written their side tables).
+for (lane in setdiff(names(VECTOR_LANES), "main")) {
+  if (!file.exists(file.path(dirname(idx$cfg$store_path), "experiments", paste0(lane, ".duckdb")))) next
+  configs[[paste0("  vector: ", lane)]] <- search_opts(vector_lanes = lane, excerpt = FALSE)
+  configs[[paste0("  vector: main + ", lane)]] <- search_opts(vector_lanes = c("main", lane), excerpt = FALSE)
+  configs[[paste0("  vector only: ", lane)]] <- do.call(search_opts, utils::modifyList(off, list(vector_lanes = lane)))
+}
+if (length(grep("^  vector: ", names(configs))) >= 4)
+  configs[["  vector: all three"]] <- search_opts(vector_lanes = names(VECTOR_LANES), excerpt = FALSE)
 if ("--quick" %in% argv) configs <- configs["+ graph (shipped)"]
 
 all <- do.call(rbind, lapply(names(configs), function(n) { message(n); run_config(n, configs[[n]]) }))

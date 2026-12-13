@@ -47,6 +47,7 @@ body { color: var(--ink); background: var(--paper); font-feature-settings: "kern
 .excerpt figcaption { margin-top: .4rem; font-size: .85rem; }
 
 .ask { display: flex; gap: .75rem; align-items: center; margin: .25rem 0 1rem; }
+.ask .btn { white-space: nowrap; flex: none; }
 .ask-note { font-size: .85rem; color: var(--ink-soft); }
 .answer { border: 1px solid var(--rule); border-radius: .375rem; padding: .9rem 1.1rem; margin: .25rem 0 1rem; }
 .answer-heading { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-soft); margin: 0 0 .4rem; }
@@ -74,6 +75,7 @@ mark { background: var(--mark); padding: 0 .1em; border-radius: 2px; }
                border: 1px solid var(--rule); border-radius: .5rem; overflow: hidden; background: var(--tint); }
 .viewer-head { display: flex; justify-content: space-between; gap: 1rem; align-items: center; padding: .5rem .75rem; border-bottom: 1px solid var(--rule); background: var(--paper); }
 .viewer-title { display: flex; gap: .5rem; min-width: 0; font-size: .9rem; }
+.viewer-title strong { white-space: nowrap; flex: none; }
 .viewer-title span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-soft); }
 .viewer-actions { display: flex; gap: .8rem; align-items: center; font-size: .82rem; white-space: nowrap; }
 .viewer-page { color: var(--ink-soft); }
