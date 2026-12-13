@@ -13,7 +13,6 @@
 # Everything built locally. Nothing here is committed; see docs/USER_GUIDE.md
 # chapter 5 for how each piece is built.
 data/
-analytics/data/
 *.part
 
 # Python bytecode

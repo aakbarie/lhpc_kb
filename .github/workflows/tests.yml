@@ -1,8 +1,8 @@
 name: tests
 
-# Runs the three test suites on a clean machine with none of the gitignored
-# data, which is exactly the situation of someone who has just cloned the
-# repository. Store- and cohort-dependent tests skip themselves; everything
+# Runs the test suite on a clean machine with none of the gitignored data,
+# which is exactly the situation of someone who has just cloned the
+# repository. Tests that need the built index skip themselves; everything
 # else must pass.
 
 on:
@@ -31,11 +31,8 @@ jobs:
             any::jsonlite
             any::yaml
             any::digest
-            any::uuid
             any::httr2
             any::ellmer
-            any::DiagrammeR
-            any::MatchIt
             any::testthat
             any::ragnar
             any::pdftools
@@ -46,26 +43,18 @@ jobs:
       - name: install.R finds everything and reports readiness
         run: Rscript install.R --all
 
-      - name: Corpus, fetch and graph tests
+      - name: Fetch, graph and search tests
         run: Rscript tests/run.R
 
-      - name: Instrument tests
-        run: Rscript instrument/tests/run.R
-
-      - name: Analytics tests
-        run: Rscript analytics/tests/run.R
-
-      - name: Both apps start on a fresh clone
+      - name: The app starts on a fresh clone and reports readiness
         run: |
-          for app in instrument analytics; do
-            KB_NO_BROWSER=1 Rscript run.R "$app" 8199 > "$app.log" 2>&1 &
-            pid=$!
-            for i in $(seq 1 30); do
-              curl -sf http://127.0.0.1:8199/ > /dev/null && break
-              sleep 2
-            done
-            curl -sf http://127.0.0.1:8199/ > /dev/null || { cat "$app.log"; exit 1; }
-            kill $pid; wait $pid 2>/dev/null || true
-            grep -q "readiness" "$app.log" || { cat "$app.log"; exit 1; }
-            echo "$app started and reported readiness"
+          KB_NO_BROWSER=1 Rscript run.R 8199 > app.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:8199/ > /dev/null && break
+            sleep 2
           done
+          curl -sf http://127.0.0.1:8199/ > /dev/null || { cat app.log; exit 1; }
+          kill $pid; wait $pid 2>/dev/null || true
+          grep -q "readiness" app.log || { cat app.log; exit 1; }
+          echo "app started and reported readiness"

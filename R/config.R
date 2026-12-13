@@ -61,17 +61,15 @@ kb_config <- function() {
     # plan's. Off only to measure what it is worth.
     plan_in_context = env_lgl("KB_PLAN_IN_CONTEXT", TRUE),
 
-    # --- generation ---------------------------------------------------------
-    # Deliberately a weaker generator, following policy_search's reasoning:
-    # holding the model constant and modest keeps answer quality a measure of
-    # the grounding rather than of model cleverness. The framework assistant
-    # is a lookup with citations, not a reasoner.
-    # "openai" (needs OPENAI_API_KEY) | "ollama" (local; set KB_CHAT_MODEL to
-    # a model you have pulled). Local keeps the assistant on-machine and
-    # makes both apps fully usable without a paid key.
-    chat_provider = env_chr("KB_CHAT_PROVIDER", "openai"),
+    # --- generation (optional) ----------------------------------------------
+    # Search never calls a language model. A model, if set, only writes a
+    # short answer over passages search already found, so its quality is a
+    # measure of the grounding rather than of model cleverness.
+    # "ollama" (local; set KB_CHAT_MODEL to a model you have pulled) |
+    # "openai" (needs OPENAI_API_KEY). No model set means no Ask button.
+    chat_provider = env_chr("KB_CHAT_PROVIDER", "ollama"),
     chat_model = env_chr("KB_CHAT_MODEL",
-                         if (identical(env_chr("KB_CHAT_PROVIDER", "openai"), "ollama")) ""
+                         if (identical(env_chr("KB_CHAT_PROVIDER", "ollama"), "ollama")) ""
                          else "gpt-4"),
 
     # --- embedding ----------------------------------------------------------
@@ -94,10 +92,9 @@ kb_config <- function() {
 
 #' A chat object for the configured provider.
 #'
-#' One constructor for both the instrument's assistant and the analytics
-#' interpreter, so switching provider is a setting rather than a code edit
-#' in two places. Errors (no key, no model) are raised here and caught by
-#' the callers, which already degrade to "unavailable".
+#' One constructor, so switching provider is a setting rather than a code
+#' edit. Errors (no key, no model) are raised here and caught by the caller,
+#' which degrades to search results without a written answer.
 kb_chat <- function(system_prompt, cfg = kb_config()) {
   if (identical(cfg$chat_provider, "ollama")) {
     if (!nzchar(cfg$chat_model))
@@ -112,8 +109,7 @@ kb_chat <- function(system_prompt, cfg = kb_config()) {
 
 #' The reply as plain text. Reasoning models served by Ollama prefix their
 #' answer with a <think> block; that is the model's scratch work, not the
-#' answer, and it would otherwise be shown to the operator and written to
-#' the ledger as if it were.
+#' answer, and it would otherwise be shown to the reader as if it were.
 kb_chat_text <- function(reply)
   trimws(gsub("(?s)<think>.*?</think>", "", as.character(reply), perl = TRUE))
 
@@ -122,7 +118,7 @@ kb_chat_text <- function(reply)
 kb_chat_status <- function(cfg = kb_config()) {
   if (identical(cfg$chat_provider, "ollama")) {
     if (!nzchar(cfg$chat_model))
-      return(list(ok = FALSE, detail = "KB_CHAT_PROVIDER=ollama but KB_CHAT_MODEL is not set"))
+      return(list(ok = FALSE, detail = "off: no KB_CHAT_MODEL is set"))
     tags <- tryCatch(
       httr2::request(paste0(sub("/+$", "", cfg$ollama_base_url), "/api/tags")) |>
         httr2::req_timeout(3) |> httr2::req_perform() |> httr2::resp_body_json(),
