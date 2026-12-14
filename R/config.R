@@ -86,8 +86,9 @@ kb_config <- function() {
     # about it — but the QUERY is embedded on every search, and a call-center
     # query can carry member details. Keep "ollama" if queries must stay
     # on-machine. Ingest and retrieval must use the SAME model: a store built
-    # with 768-dim nomic vectors and queried with 1536-dim OpenAI ones returns
-    # nonsense rather than an error.
+    # with 1536-dim OpenAI vectors cannot be searched with 768-dim nomic ones.
+    # Search then skips the meaning lane and readiness names both lengths
+    # (kb_embed_mismatch()); it used to fail the whole search.
     embed_provider  = env_chr("KB_EMBED_PROVIDER", "ollama"),
     embed_model     = env_chr("KB_EMBED_MODEL", ""),      # "" -> provider default
     embed_batch     = env_num("KB_EMBED_BATCH", 64),
@@ -334,29 +335,48 @@ kb_embed_azure <- function(endpoint, deployment, api_version, batch) {
 #' So this is the same small POST as the Azure path, with httr2 retrying on
 #' 429 and 5xx and honouring `Retry-After` when the server sends it.
 #'
+#' A 429 is not always worth waiting for. OpenAI also sends it when the
+#' account has no credits (`insufficient_quota`), and no retry fixes that, so
+#' that one fails at once, with OpenAI's own message in the error. Search
+#' passes `tries = 1` and a short timeout: a reader should not wait out a
+#' backoff, and search runs on words alone meanwhile.
+#'
 #' Literal-baked for the same reason as the others — ragnar persists the
 #' embedder inside the store and re-evaluates it on connect without its
-#' original environment.
-kb_embed_openai <- function(base_url, model, batch) {
+#' original environment. So the helpers live inside the closure.
+kb_embed_openai <- function(base_url, model, batch, tries = 8L, timeout = 180) {
   eval(bquote(function(x) {
     url <- paste0(sub("/+$", "", .(base_url)), "/embeddings")
     mdl <- .(model); bs <- .(batch)
     key <- Sys.getenv("OPENAI_API_KEY")
     if (!nzchar(key)) stop("OPENAI_API_KEY is not set.", call. = FALSE)
+    # OpenAI's error object, list(type, code, message), or NULL.
+    oai_error <- function(r) tryCatch(httr2::resp_body_json(r)$error, error = function(e) NULL)
     out <- vector("list", 0L)
     for (i in seq(1L, length(x), by = bs)) {
       chunk <- x[i:min(i + bs - 1L, length(x))]
       resp <- httr2::request(url) |>
         httr2::req_auth_bearer_token(key) |>
         httr2::req_body_json(list(input = as.list(chunk), model = mdl)) |>
-        httr2::req_timeout(180) |>
+        httr2::req_timeout(.(timeout)) |>
         httr2::req_retry(
-          max_tries = 8,
-          is_transient = function(r) httr2::resp_status(r) %in% c(429, 500, 502, 503, 529),
+          max_tries = .(tries),
+          is_transient = function(r) {
+            if (!httr2::resp_status(r) %in% c(429, 500, 502, 503, 529)) return(FALSE)
+            e <- oai_error(r)
+            !any(c(e$type, e$code) %in% c("insufficient_quota", "credit_balance_exhausted"))
+          },
+          # Retry-After is optional, and a 429 often omits it: then NA, and
+          # httr2 backs off on its own. (Not NULL: httr2 >= 1.1 refuses it.)
           after = function(r) {
-            ra <- suppressWarnings(as.numeric(httr2::resp_header(r, "retry-after")))
-            if (is.na(ra)) NULL else ra                     # NULL -> httr2 backs off
+            ra <- suppressWarnings(as.numeric(httr2::resp_header(r, "retry-after", default = NA)))
+            if (length(ra) == 1L && !is.na(ra)) ra else NA_real_
           }) |>
+        httr2::req_error(body = function(r) {
+          e <- oai_error(r)
+          if (is.null(e$message)) return(NULL)
+          paste(c(if (!is.null(e$code)) e$code else e$type, e$message), collapse = ": ")
+        }) |>
         httr2::req_perform() |>
         httr2::resp_body_json()
       out <- c(out, lapply(resp$data, function(d) as.numeric(d$embedding)))
@@ -365,7 +385,7 @@ kb_embed_openai <- function(base_url, model, batch) {
   }))
 }
 
-kb_embedder <- function(cfg = kb_config()) {
+kb_embedder <- function(cfg = kb_config(), tries = 8L, timeout = 180) {
   batch <- as.integer(cfg$embed_batch)
 
   if (identical(cfg$embed_provider, "azure")) {
@@ -377,9 +397,55 @@ kb_embedder <- function(cfg = kb_config()) {
       stop("KB_EMBED_PROVIDER=openai but OPENAI_API_KEY is not set. ",
            "Add it to .env, or set KB_EMBED_PROVIDER=ollama.", call. = FALSE)
     model <- if (nzchar(cfg$embed_model)) cfg$embed_model else "text-embedding-3-small"
-    return(kb_embed_openai(cfg$openai_base_url, model, batch))
+    return(kb_embed_openai(cfg$openai_base_url, model, batch, tries, timeout))
   }
   model <- if (nzchar(cfg$embed_model)) cfg$embed_model else "nomic-embed-text"
   eval(bquote(function(x) ragnar::embed_ollama(
     x, model = .(model), base_url = .(cfg$ollama_base_url), batch_size = .(batch))))
+}
+
+#' The configured embedding model, as an operator would name it.
+kb_embed_label <- function(cfg = kb_config()) {
+  default <- switch(cfg$embed_provider, openai = "text-embedding-3-small",
+                    azure = "text-embedding-3-large", "nomic-embed-text")
+  sprintf("%s %s", cfg$embed_provider, if (nzchar(cfg$embed_model)) cfg$embed_model else default)
+}
+
+#' Why an embedding call failed, in words an operator can act on.
+#' reason is "no_credits" or "failed"; detail is the provider's own message.
+kb_embed_failure <- function(e, cfg = kb_config()) {
+  detail <- trimws(gsub("\\s+", " ", conditionMessage(e)))
+  if (grepl("insufficient_quota|credit_balance_exhausted", detail))
+    return(list(reason = "no_credits", detail = detail,
+                fix = "Add credits to the OpenAI account (https://platform.openai.com/settings/organization/billing). Search works on words alone until then."))
+  list(reason = "failed", detail = detail,
+       fix = sprintf("Check KB_EMBED_PROVIDER, KB_EMBED_MODEL and the API key in .env (now: %s).", kb_embed_label(cfg)))
+}
+
+#' Embed one fixed phrase, the way search does. Reachable is not the same as
+#' working: a key with no credits behind it passes every other check.
+kb_embed_probe <- function(cfg = kb_config()) {
+  v <- tryCatch(kb_embedder(cfg, tries = 1L, timeout = 8)("readiness check"), error = function(e) e)
+  if (inherits(v, "error")) return(c(list(ok = FALSE, dim = NA_integer_), kb_embed_failure(v, cfg)))
+  list(ok = TRUE, dim = ncol(v))
+}
+
+#' How long the index's vectors are (1536 for text-embedding-3-small, 768 for
+#' nomic-embed-text), from the column type DuckDB reports, "FLOAT[1536]".
+#' Questions must be embedded at the same length, or the meaning lane fails.
+KB_EMBED_DIM_SQL <- "SELECT data_type FROM information_schema.columns
+                      WHERE table_name = 'chunks' AND column_name = 'embedding'"
+kb_embed_dim_of <- function(type) {
+  n <- suppressWarnings(as.integer(sub("^FLOAT\\[([0-9]+)\\]$", "\\1", type[1])))
+  if (length(n) == 1L && !is.na(n)) n else NA_integer_
+}
+
+#' NULL when a question vector fits the index; otherwise the problem, worded
+#' for the operator. An unknown index length is not called a mismatch.
+kb_embed_mismatch <- function(index_dim, query_dim, cfg = kb_config()) {
+  if (is.na(index_dim) || identical(as.integer(query_dim), as.integer(index_dim))) return(NULL)
+  list(reason = "size_mismatch",
+       detail = sprintf("%s gives %d-number vectors, but the index was built with %d-number vectors",
+                        kb_embed_label(cfg), as.integer(query_dim), as.integer(index_dim)),
+       fix = "Set KB_EMBED_PROVIDER and KB_EMBED_MODEL in .env to the model the index was built with, or rebuild the index with the model now set.")
 }
