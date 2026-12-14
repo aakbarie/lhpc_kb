@@ -89,7 +89,11 @@ SEARCH_OPTS <- list(
 VECTOR_LANES <- list(
   main = list(model = NULL, query_prefix = ""),
   gemma = list(model = function(cfg) lane_model(cfg, "gemma"), query_prefix = LANE_SPECS$gemma$query_prefix),
-  "nomic-prefixed" = list(model = "nomic-embed-text", query_prefix = "search_query: "))
+  "nomic-prefixed" = list(model = "nomic-embed-text", query_prefix = "search_query: "),
+  # all-MiniLM-L6-v2 (22M), as published and fine-tuned on generated
+  # questions (eval/finetune), served by Ollama under these names.
+  minilm = list(model = "apl-minilm-base", query_prefix = ""),
+  "minilm-apl" = list(model = "apl-minilm", query_prefix = ""))
 
 lane_model_for <- function(spec, cfg) if (is.function(spec$model)) spec$model(cfg) else spec$model
 

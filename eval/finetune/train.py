@@ -1,13 +1,14 @@
-"""Fine-tune EmbeddingGemma on (question -> passage) pairs from eval/finetune/pairs.R.
+"""Fine-tune an embedding model on (question -> passage) pairs from eval/finetune/pairs.R.
 
-    .venv/bin/python eval/finetune/train.py [--epochs 2] [--batch 64] [--lr 2e-5]
+    .venv/bin/python eval/finetune/train.py [--base MODEL] [--epochs 3] [--batch 128] [--lr 5e-5]
 
-The texts already carry the prefixes the app embeds with, so the model's
-own prompts are switched off. Each passage has three questions, so batches
+The default is all-MiniLM-L6-v2 (22M parameters). Questions and passages
+get the prefixes the model is searched with in the app (none for MiniLM;
+EmbeddingGemma's are in PREFIXES), and the model's own prompts are off. Each passage has three questions, so batches
 never hold the same passage twice: otherwise a question's own passage would
 also count as a wrong answer. Validation searches all 3,000 pilot passages
 with the 900 held-out questions before training, during it, and at the end;
-the best checkpoint is kept in data/models/embeddinggemma-apl.
+the best checkpoint is kept in data/models/<model>-apl/final.
 """
 import argparse, json, os, pathlib, time
 
@@ -22,25 +23,33 @@ from sentence_transformers.training_args import BatchSamplers
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "data" / "experiments" / "finetune"
-OUT = ROOT / "data" / "models" / "embeddinggemma-apl"
+# The prefixes each model is searched with (LANE_SPECS in R/lanes.R).
+PREFIXES = {"google/embeddinggemma-300m": ("task: search result | query: ", "title: none | text: ")}
 
 p = argparse.ArgumentParser()
-p.add_argument("--base", default="google/embeddinggemma-300m")
-p.add_argument("--epochs", type=float, default=2)
-p.add_argument("--batch", type=int, default=64)
-p.add_argument("--mini", type=int, default=8)
-p.add_argument("--lr", type=float, default=2e-5)
-p.add_argument("--max-len", type=int, default=640)
+p.add_argument("--base", default="sentence-transformers/all-MiniLM-L6-v2")
+p.add_argument("--epochs", type=float, default=3)
+p.add_argument("--batch", type=int, default=128)
+p.add_argument("--mini", type=int, default=32)
+p.add_argument("--lr", type=float, default=5e-5)
+p.add_argument("--max-len", type=int, default=512)
+p.add_argument("--out", default=None, help="default data/models/<model>-apl")
 p.add_argument("--limit", type=int, default=0, help="train on this many pairs only (a smoke test)")
 a = p.parse_args()
 
+OUT = pathlib.Path(a.out) if a.out else ROOT / "data" / "models" / (a.base.rstrip("/").split("/")[-1].lower() + "-apl")
+qp, dp = PREFIXES.get(a.base, ("", ""))
 read = lambda f: [json.loads(l) for l in open(DATA / f)]
 train, val, corpus = read("train.jsonl"), read("val.jsonl"), read("val_corpus.jsonl")
+for r in train + val:
+    r["query"], r["positive"] = qp + r["query"], dp + r["positive"]
+for r in corpus:
+    r["positive"] = dp + r["positive"]
 if a.limit:
     train = train[: a.limit]
 
 device = "mps" if torch.backends.mps.is_available() else "cpu"
-model = SentenceTransformer(a.base, device=device, model_kwargs={"torch_dtype": torch.float32})
+model = SentenceTransformer(a.base, device=device, model_kwargs={"torch_dtype": torch.float32, "attn_implementation": "eager"})
 model.default_prompt_name = None
 model.max_seq_length = a.max_len
 
@@ -74,7 +83,7 @@ print(f"after:  acc@1 {after['val_cosine_accuracy@1']:.3f}  acc@10 {after['val_c
       f"mrr@10 {after['val_cosine_mrr@10']:.3f}  ({(time.time() - t0) / 60:.1f} min in all)", flush=True)
 if not a.limit:
     model.save(str(OUT / "final"))
-    json.dump({"base": a.base, "pairs": len(train), "epochs": a.epochs, "batch": a.batch, "lr": a.lr,
+    json.dump({"base": a.base, "query_prefix": qp, "doc_prefix": dp, "pairs": len(train), "epochs": a.epochs, "batch": a.batch, "lr": a.lr,
                "max_len": a.max_len, "before": before, "after": after},
               open(OUT / "final" / "training.json", "w"), indent=1)
     print("saved", OUT / "final")

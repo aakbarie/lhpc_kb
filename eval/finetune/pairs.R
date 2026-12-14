@@ -1,8 +1,8 @@
-# Training pairs for fine-tuning the second lane's embedding model
-# (EmbeddingGemma) on how readers ask about these letters: each generated
-# question with the passage it was written from, in exactly the text the
-# app embeds -- the lane's document prefix + context + passage (build_lane()
-# in R/lanes.R) and the query prefix + question (VECTOR_LANES in R/search.R).
+# Training pairs for fine-tuning an embedding model on how readers ask about
+# these letters: each generated question with the passage it was written
+# from, the passage in exactly the text the lanes embed (context + passage,
+# as build_lane() in R/lanes.R does). No model's prefixes are added here:
+# train.py adds the ones the model being tuned is searched with.
 #
 #   Rscript eval/finetune/pairs.R [--source data/experiments/expansion_fable.jsonl]
 #
@@ -21,7 +21,6 @@ suppressMessages(source("R/lanes.R"))
 argv <- commandArgs(TRUE)
 src <- if ("--source" %in% argv) argv[match("--source", argv) + 1] else "data/experiments/expansion_fable.jsonl"
 cfg <- kb_config()
-spec <- LANE_SPECS$gemma
 
 exp <- lapply(readLines(src, warn = FALSE), jsonlite::fromJSON)
 q <- do.call(rbind, lapply(exp, function(e) data.frame(chunk_id = e$chunk_id, question = e$questions)))
@@ -29,13 +28,13 @@ con <- dbConnect(duckdb(), cfg$store_path, read_only = TRUE)
 ch <- dbGetQuery(con, "SELECT e.doc_id, e.chunk_id, e.policy_number AS letter, e.context, d.text[e.start:e.end] AS text
                          FROM embeddings e JOIN documents d USING (doc_id)")
 dbDisconnect(con, shutdown = TRUE)
-ch$positive <- paste0(spec$doc_prefix, ch$context, "\n", ch$text)
+ch$positive <- paste0(ch$context, "\n", ch$text)
 
 
 pid <- unique(q$chunk_id)
 set.seed(7)
 val_ids <- sample(pid, round(length(pid) / 10))
-q$query <- paste0(spec$query_prefix, q$question)
+q$query <- q$question
 q <- merge(q, ch[, c("chunk_id", "letter", "positive")], by = "chunk_id")
 out <- file.path(dirname(cfg$store_path), "experiments", "finetune")
 dir.create(out, showWarnings = FALSE, recursive = TRUE)

@@ -112,6 +112,12 @@ configs <- list(
 # An experiment embedding (scripts/embed_experiment.R), fused with the rest.
 if (file.exists(file.path(dirname(idx$cfg$store_path), "experiments", "nomic-prefixed.duckdb")))
   configs[["  + nomic with prefixes"]] <- search_opts(vector_lanes = c(both, "nomic-prefixed"), excerpt = FALSE)
+# all-MiniLM-L6-v2 lanes (eval/finetune): beside both models, and in place of EmbeddingGemma.
+for (tag in c("minilm", "minilm-apl")) if (file.exists(file.path(dirname(idx$cfg$store_path), "experiments", paste0(tag, ".duckdb")))) {
+  label <- if (tag == "minilm") "MiniLM" else "MiniLM tuned"
+  configs[[paste("  +", label)]] <- search_opts(vector_lanes = c(both, tag), excerpt = FALSE)
+  configs[[paste(" ", label, "in place of EmbeddingGemma")]] <- search_opts(vector_lanes = c("main", tag), excerpt = FALSE)
+}
 if ("--quick" %in% argv) configs <- configs["+ program map (shipped)"]
 if (set != "default") configs <- configs[!grepl("graph spread|citation prior", names(configs))]
 
