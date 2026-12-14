@@ -120,6 +120,18 @@ kb_readiness <- function(cfg = kb_config()) {
       sprintf("ollama pull %s  then  Rscript -e 'source(\"R/lanes.R\"); build_lane(\"gemma\")'  (about 15 minutes on a laptop; ingest_all() keeps it current after that)", model2))
   }
 
+  # --- the sentence store (optional) ------------------------------------------
+  sp <- lane_path(cfg, "sentences")
+  sm <- lane_meta(sp)
+  s_ok <- !is.null(sm) && identical(sm$model, main_embed_model(cfg))
+  rows$sentences <- readiness_row("sentences", "Sentence store (optional)",
+    if (s_ok) "ok" else "optional",
+    if (s_ok) sprintf("%s sentences, %s", format(sm$sentences, big.mark = ","), sub("^[^:]+:", "", sm$model))
+    else if (is.null(sm)) "not built"
+    else sprintf("built with %s, but questions are embedded with %s", sm$model, main_embed_model(cfg)),
+    "Each search embeds the sentences it may quote while the reader waits, about a quarter of a second more per search.",
+    "Rscript -e 'source(\"R/lanes.R\"); build_sentences()'  (about 5 minutes on a laptop; ingest_all() keeps it current after that)")
+
   # --- the graph ------------------------------------------------------------
   gp <- file.path(data_dir, "lhpc_graph.duckdb")
   g <- duck_count(gp, "SELECT (SELECT count(*) FROM nodes) AS nodes,
