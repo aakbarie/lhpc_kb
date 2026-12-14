@@ -21,3 +21,4 @@ __pycache__/
 # Per-run evaluation output (the README records the numbers)
 eval/results/
 docs/USER_GUIDE.html
+.venv/
