@@ -95,10 +95,20 @@ kb_readiness <- function(cfg = kb_config()) {
 
   # --- the embedding model --------------------------------------------------
   em <- kb_embed_status(cfg)
+  # Reachable is not enough. Embed one fixed phrase: it must come back, and
+  # at the length the index was built with. A key with no credits, or a .env
+  # naming another model, passes the check above and fails every search.
+  if (em$ok) {
+    pr <- kb_embed_probe(cfg)
+    bad <- if (pr$ok) kb_embed_mismatch(
+      kb_embed_dim_of(duck_count(cfg$store_path, KB_EMBED_DIM_SQL)$data_type), pr$dim, cfg)
+    if (!pr$ok) em <- list(ok = FALSE, detail = pr$detail, fix = pr$fix)
+    else if (!is.null(bad)) em <- list(ok = FALSE, detail = bad$detail, fix = bad$fix)
+  }
   rows$embed <- readiness_row("embed", "Embedding model",
     if (em$ok) "ok" else "missing", em$detail,
     "Search matches on words only, so questions worded differently from the letters find less.",
-    sprintf("Install and start Ollama (https://ollama.com), then: ollama pull nomic-embed-text. It is expected at %s; set KB_OLLAMA_URL if it runs elsewhere.", cfg$ollama_base_url))
+    em$fix %||% sprintf("Install and start Ollama (https://ollama.com), then: ollama pull nomic-embed-text. It is expected at %s; set KB_OLLAMA_URL if it runs elsewhere.", cfg$ollama_base_url))
 
   # --- the second embedding model (optional) --------------------------------
   model2 <- lane_model(cfg, "gemma")

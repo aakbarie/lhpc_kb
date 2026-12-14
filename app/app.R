@@ -165,7 +165,10 @@ response_ui <- function(res, ready_now, answer = NULL, llm_on = FALSE) {
     if (!ready(ready_now, "embed")) readiness_notice(ready_now, "embed")
     else if (isFALSE(res$trace$embedded)) div(class = "alert alert-secondary small mb-3", role = "status",
       strong("Search by meaning is unavailable right now. "),
-      "The embedding model did not answer, so these results match your words only."),
+      switch(res$trace$embed_problem$reason %||% "",
+        no_credits    = "The embedding service's account is out of credits, so these results match your words only. Status has the details.",
+        size_mismatch = "The embedding model this server is set to use is not the one the index was built with, so these results match your words only. Status has the details.",
+        "The embedding model did not answer, so these results match your words only.")),
     div(class = "visually-hidden", role = "status",
       if (!is.null(L) && nrow(L)) sprintf("%d letters found.", nrow(L)) else "No letters found."),
     div(class = "response",

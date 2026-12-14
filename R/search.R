@@ -175,6 +175,8 @@ build_index <- function(cfg) {
            FROM chunks WHERE plan_id = '%s' GROUP BY 1", SEARCH_SOURCE)), error = function(e) NULL)
       if (!is.null(have) && nrow(have)) {
         idx$con <- con
+        idx$embed_dim <- kb_embed_dim_of(tryCatch(dbGetQuery(con, KB_EMBED_DIM_SQL)$data_type,
+                                                  error = function(e) NA_character_))
         extra <- have[!have$id %in% letters$id, c("id", "raw_title", "issued"), drop = FALSE]
         if (nrow(extra)) { extra$source_url <- NA_character_; extra$archive_url <- NA_character_ }
         letters <- rbind(letters, extra)
@@ -695,7 +697,25 @@ embed_question <- function(text, cfg, model = NULL) {
     .search_cache$embed_down <- NULL
     return(r$embeddings)
   }
-  tryCatch(kb_embedder(cfg)(text), error = function(e) NULL)
+  # Hosted: one try, short timeout, like Ollama above. Keep the reason, so
+  # the page can say "out of credits" rather than "did not answer".
+  v <- tryCatch(kb_embedder(cfg, tries = 1L, timeout = 8)(text), error = function(e) e)
+  if (inherits(v, "error")) {
+    note_embed_problem(kb_embed_failure(v, cfg))
+    return(NULL)
+  }
+  v
+}
+
+#' Remember why the meaning lane is off, and log it once per new reason
+#' rather than once per search. search_letters() clears both once the lane
+#' works again.
+note_embed_problem <- function(p) {
+  if (!identical(p$detail, .search_cache$embed_logged))
+    message("[search] meaning lane off: ", p$detail)
+  .search_cache$embed_logged <- p$detail
+  .search_cache$embed_problem <- p
+  invisible(p)
 }
 
 #' Cosine distance from the question to every passage, exactly. An HNSW
@@ -1129,6 +1149,12 @@ search_letters <- function(question, idx = apl_index(), k = 8, opts = search_opt
     v_q <- embed_question(paste0(spec$query_prefix, norm$text), idx$cfg, model)
     if (is.null(v_q)) next
     v_q <- v_q[1, ]
+    # A question vector of another length cannot be compared with the index
+    # (DuckDB refuses the query). Skip the lane and say why; words still work.
+    if (identical(lane, "main")) {
+      bad <- kb_embed_mismatch(idx$embed_dim %||% NA_integer_, length(v_q), idx$cfg)
+      if (!is.null(bad)) { note_embed_problem(bad); next }
+    }
     v <- if (identical(lane, "main")) vector_lane(idx, v_q, max_issued) else side_lane(idx, lane, v_q, max_issued)
     if (is.null(v) || !nrow(v)) next
     v <- v[order(v$d), , drop = FALSE]
@@ -1137,6 +1163,8 @@ search_letters <- function(question, idx = apl_index(), k = 8, opts = search_opt
     acc <- add_scores(acc, rrf(first$id, opts$k_rrf), opts$w_vector)
   }
   res$trace$embedded <- !is.null(qv)
+  if (is.null(qv)) res$trace$embed_problem <- .search_cache$embed_problem
+  else .search_cache$embed_problem <- .search_cache$embed_logged <- NULL
   res$trace$vector_ms <- tick()
   # Titles: counted in the ranking only when weighted (measured: they cost
   # more first places than they win, see eval/rerank/README.md), but a
