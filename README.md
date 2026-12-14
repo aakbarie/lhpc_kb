@@ -211,10 +211,11 @@ letter, and a letter number that does not exist is said not to exist.
 
 The letters are public documents from the
 [California Department of Health Care Services](https://www.dhcs.ca.gov/formsandpubs/Pages/AllPlanLetters.aspx),
-fetched from the Internet Archive's copies to build the index. Readers see
-DHCS's own copy: a letter opens from dhcs.ca.gov, so a server needs the PDFs
-only to build or refresh the index (`KB_VIEWER=local` serves its own copies
-instead, for a network that cannot reach DHCS). 28 letters DHCS lists have
+fetched from the Internet Archive's copies to build the index. A server with
+those PDFs opens each letter from its own copy, so the letter loads wherever
+the page does, including inside an app that embeds it. A server without them
+opens DHCS's own copy from dhcs.ca.gov, and needs the PDFs only to build or
+refresh the index (`KB_VIEWER=dhcs` or `local` fixes the choice). 28 letters DHCS lists have
 not been archived yet; the Status panel names them, and they can be added by
 saving the PDFs into `data/inbox/`.
 

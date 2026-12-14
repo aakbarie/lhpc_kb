@@ -20,7 +20,9 @@ for (f in c("search.R", "readiness.R", "answer.R")) source(file.path(ROOT, "R", 
 
 CFG <- kb_config()
 PDF_DIR <- file.path(CFG$pdf_dir, "dhcs_apl")
-LOCAL_VIEWER <- identical(CFG$viewer, "local")
+# This server's copies when it has them (KB_VIEWER=auto), so the frame stays
+# on this page's own address; see kb_viewer().
+LOCAL_VIEWER <- identical(kb_viewer(CFG), "local")
 if (LOCAL_VIEWER) {
   dir.create(PDF_DIR, recursive = TRUE, showWarnings = FALSE)
   addResourcePath("letters", PDF_DIR)
@@ -73,9 +75,10 @@ EXAMPLES <- c(
 
 # --- small builders ------------------------------------------------------------
 
-#' Where a letter opens, at a page: DHCS's copy, or with KB_VIEWER=local the
-#' one this server keeps. A PDF viewer reads the page from the fragment, which
-#' never reaches DHCS.
+#' Where a letter opens, at a page: the copy this server keeps, or (when it
+#' keeps none, or KB_VIEWER=dhcs) DHCS's. NULL when a local server has no copy
+#' of this one. A PDF viewer reads the page from the fragment, which never
+#' reaches DHCS.
 letter_url <- function(r, page = 1) {
   if (is.null(r) || !nrow(r)) return(NULL)
   pg <- as.integer(page %||% 1)
@@ -98,6 +101,12 @@ open_link <- function(id, page, label, r = letter_row(id)) {
   tags$a(href = href, target = "_blank", class = "apl-open", `data-id` = id,
          `data-page` = as.integer(page %||% 1), label)
 }
+
+#' A link that leaves the app, and says so: in an app that embeds this page
+#' it opens the system browser. Only where this server has no copy to show.
+external_link <- function(href, label)
+  tags$a(href = href, target = "_blank", rel = "noopener", label,
+         span(class = "external-note", " (opens outside this app)"))
 
 fmt_date <- function(d) if (is.na(d) || !nzchar(d)) "" else sub(" 0", " ", format(as.Date(d), "%b %d, %Y"))
 
@@ -145,10 +154,11 @@ letter_item <- function(r, res, i) {
     if (isTRUE(r$in_index) && nzchar(r$snippet)) p(class = "snippet", HTML(r$snippet)),
     if (!isTRUE(r$in_index)) p(class = "snippet missing",
       "This letter is not in the index yet. ",
-      # In the viewer, like every other letter, so it stays in the app. The
-      # local viewer has no copy of a letter it has not fetched: DHCS's link.
+      # In the viewer, like every other letter, so it stays in the app. A
+      # local server has no copy of a letter it has not fetched, and does not
+      # frame DHCS's: the link says it leaves the app.
       if (!is.na(r$source_url) && nzchar(r$source_url))
-        if (LOCAL_VIEWER) tags$a(href = r$source_url, target = "_blank", rel = "noopener", "Open it on the DHCS site")
+        if (LOCAL_VIEWER) external_link(r$source_url, "Read it on dhcs.ca.gov")
         else open_link(r$id, 1, "Open it on the DHCS site")),
     if (length(pages)) div(class = "pages", "Pages:",
       lapply(pages, function(pg) tagAppendAttributes(open_link(r$id, pg, pg),
@@ -229,7 +239,7 @@ viewer_ui <- function(id, page) {
     div(class = "p-3",
       p(if (LOCAL_VIEWER) "The PDF of this letter is not on this server, though its text is indexed."
         else "DHCS's address for this letter is not known, though its text is indexed."),
-      if (!is.null(dhcs)) tags$a(href = dhcs, target = "_blank", rel = "noopener", "Open it on the DHCS site"))))
+      if (!is.null(dhcs)) external_link(dhcs, "Read it on dhcs.ca.gov"))))
   # The frame is rebuilt on every open, so a second page of the same letter
   # loads at that page; the number after v= keeps two opens of one page from
   # looking identical. navpanes=0 keeps the browser's thumbnail rail from

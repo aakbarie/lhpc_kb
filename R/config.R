@@ -51,8 +51,10 @@ kb_config <- function() {
     # framed beside the results, so a reader always sees the letter as DHCS
     # publishes it and the server need not keep the PDFs once the index is
     # built. "local": the copy in pdf_dir, for a server that cannot reach
-    # dhcs.ca.gov or a browser that will not frame it.
-    viewer     = env_chr("KB_VIEWER", "dhcs"),
+    # dhcs.ca.gov or a browser that will not frame it. "auto" (the default):
+    # local when this server has the PDFs, dhcs when it has none. See
+    # kb_viewer().
+    viewer     = env_chr("KB_VIEWER", "auto"),
     catalog    = paths$catalog,
     store_path = env_chr("KB_STORE", file.path(dirname(paths$catalog),
                                                "lhpc.ragnar.duckdb")),
@@ -448,4 +450,18 @@ kb_embed_mismatch <- function(index_dim, query_dim, cfg = kb_config()) {
        detail = sprintf("%s gives %d-number vectors, but the index was built with %d-number vectors",
                         kb_embed_label(cfg), as.integer(query_dim), as.integer(index_dim)),
        fix = "Set KB_EMBED_PROVIDER and KB_EMBED_MODEL in .env to the model the index was built with, or rebuild the index with the model now set.")
+}
+
+#' Where letters open: "local" (this server's copies) or "dhcs" (DHCS's own,
+#' framed beside the results). KB_VIEWER=auto, the default, picks local when
+#' this server has the letters' PDFs. A frame on the page's own address loads
+#' anywhere; an app that embeds the page (a desktop app's side pane) may
+#' refuse to frame another site and send it to the system browser instead,
+#' one tab per attempt. Decided for the server, not per letter: a letter with
+#' no copy says so rather than falling back to DHCS's frame.
+kb_viewer <- function(cfg = kb_config()) {
+  v <- tolower(trimws(cfg$viewer %||% "auto"))
+  if (v %in% c("local", "dhcs")) return(v)
+  pdfs <- list.files(file.path(cfg$pdf_dir, "dhcs_apl"), pattern = "\\.pdf$", ignore.case = TRUE)
+  if (length(pdfs)) "local" else "dhcs"
 }

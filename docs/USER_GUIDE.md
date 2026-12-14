@@ -369,7 +369,7 @@ Settings are read from `.env` in the project folder. Copy `.env.example` to
 | `KB_PLAN_IN_CONTEXT` | `1` | Prefix each passage with its letter's number and title before embedding |
 | `KB_STORE` | `data/lhpc.ragnar.duckdb` | The index file, if kept elsewhere |
 | `KB_APL_MIRROR` | | A local folder of letter PDFs to copy instead of downloading |
-| `KB_VIEWER` | `dhcs` | Where a letter opens: `dhcs`, DHCS's own copy; `local`, the copy in the data folder, for a server or network that cannot reach dhcs.ca.gov |
+| `KB_VIEWER` | `auto` | Where a letter opens: `auto`, the copy in the data folder when this server has the PDFs and DHCS's own copy when it has none; `local`, only the data folder's copies, for a network that cannot reach dhcs.ca.gov or an app that embeds the page; `dhcs`, always DHCS's copy |
 | `KB_APL_INBOX` | `data/inbox` | Where to save letters downloaded by hand |
 | `LHPC_DATA_DIR` | `data` | Where the index, graph and PDFs are kept |
 
