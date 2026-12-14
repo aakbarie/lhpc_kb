@@ -16,6 +16,16 @@
 
 suppressPackageStartupMessages({ library(DBI); library(duckdb) })
 
+# Sourced on its own (the Status panel's recovery command is
+# source("R/lanes.R"); build_lane("gemma")), it needs the configuration and
+# the common helpers, as the other entry points load them.
+local({
+  d <- normalizePath(getwd(), winslash = "/")
+  while (!file.exists(file.path(d, "plans", "registry.yml")) && dirname(d) != d)
+    d <- dirname(d)
+  for (f in c("fetch_common.R", "config.R")) source(file.path(d, "R", f))
+})
+
 #' The lanes this installation builds. The model is KB_EMBED_MODEL_2; set it
 #' to "none" to build none. The prefixes are what the model's card asks for.
 LANE_SPECS <- list(

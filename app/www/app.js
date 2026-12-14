@@ -93,6 +93,36 @@
     }, 0);
   });
 
+  var reviewFocus = false;
+  // The reader's verdict on a search (R/reviews.R). A choice goes to the
+  // server; Cancel and Change send an empty one, which shows the choices again.
+  $(document).on("click", "button.review-choice", function () {
+    send("review_pick", { verdict: this.getAttribute("data-verdict"), at: Date.now() });
+  });
+  $(document).on("click", "button.review-cancel, button.review-again", function () {
+    send("review_pick", { verdict: "", at: Date.now() });
+  });
+  // Record (or Enter in a field) sends the fields with it, read here, rather
+  // than leaving the server to read inputs Shiny sends after a short pause.
+  function saveReview() {
+    send("review_save", { letter: $("#review_letter").val() || "", page: $("#review_page").val() || "", at: Date.now() });
+  }
+  $(document).on("click", "button.review-save", function () { reviewFocus = true; saveReview(); });
+  $(document).on("keydown", ".review-form input", function (e) {
+    if (e.key === "Enter") { e.preventDefault(); reviewFocus = true; saveReview(); }
+  });
+  // Keep the keyboard where the reader is: in the form's first field when it
+  // opens, on the confirmation once recorded, on the first choice after Cancel.
+  $(document).on("click", ".review button", function () { reviewFocus = true; });
+  $(document).on("shiny:value", function (e) {
+    if (e.name !== "review" || !reviewFocus) return;
+    reviewFocus = false;
+    setTimeout(function () {
+      var el = document.querySelector(".review-form input, .review-done, .review .review-choice");
+      if (el) el.focus();
+    }, 0);
+  });
+
   // Dialogs: named by their title, and focus returns to what opened them.
   var modalOpener = null;
   $(document).on("show.bs.modal", function (e) {

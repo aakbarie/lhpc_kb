@@ -16,7 +16,7 @@ ROOT <- local({
   while (!file.exists(file.path(d, "plans", "registry.yml")) && dirname(d) != d) d <- dirname(d)
   d
 })
-for (f in c("search.R", "readiness.R", "answer.R")) source(file.path(ROOT, "R", f))
+for (f in c("search.R", "readiness.R", "answer.R", "reviews.R")) source(file.path(ROOT, "R", f))
 
 CFG <- kb_config()
 PDF_DIR <- file.path(CFG$pdf_dir, "dhcs_apl")
@@ -47,6 +47,12 @@ IDX <- apl_index(CFG)
 index_stamp <- function() paste(file.mtime(c(CFG$store_path, graph_path(CFG))), collapse = "|")
 current_index <- function() { IDX <<- apl_index(CFG); IDX }
 if (ready(READY, "embed")) invisible(embed_question("warm up", CFG))   # load the model now, not on the first search
+
+# What readers ask and say about the answers, kept to measure search on real
+# questions (R/reviews.R, eval/reviewed). KB_REVIEWS=0 turns it off.
+REVIEWS_ON <- isTRUE(CFG$reviews)
+REVIEW_VERSION <- if (REVIEWS_ON) review_version(ROOT)
+letters_indexed <- function() sum(IDX$letters$in_index %in% TRUE)
 
 # Written answers run in background R processes, so a reader waiting on a
 # language model never holds up anyone else's search. Started on the first
@@ -180,7 +186,8 @@ response_ui <- function(res, ready_now, answer = NULL, llm_on = FALSE) {
     return(div(class = "empty", p("Add a few words about the requirement, or an APL number, such as",
                                   " \"doula services\" or \"APL 23-032\".")))
   if (identical(res$notice, "no_match") && is.null(res$letters))
-    return(div(class = "empty", p("Nothing in the letters matches that. Try other words, or an APL number.")))
+    return(tagList(div(class = "empty", p("Nothing in the letters matches that. Try other words, or an APL number.")),
+                   uiOutput("review")))
   L <- res$letters
   tagList(
     if (!ready(ready_now, "embed")) readiness_notice(ready_now, "embed")
@@ -200,6 +207,9 @@ response_ui <- function(res, ready_now, answer = NULL, llm_on = FALSE) {
                                   sprintf("%s, page %s", res$excerpt$id, res$excerpt$page)),
           if (!is.null(res$excerpt$note)) span(class = "excerpt-note", res$excerpt$note))),
       answer_ui(answer, res, llm_on)),
+    # The reader's verdict on this search; its own output, so recording one
+    # does not redraw the results.
+    uiOutput("review"),
     if (!is.null(L) && nrow(L)) tagList(
       h2(class = "results-heading", "Letters"),
       tags$ol(class = "results", lapply(seq_len(nrow(L)), function(i) letter_item(L[i, ], res, i)))))
@@ -224,6 +234,48 @@ answer_ui <- function(answer, res, llm_on) {
         "Cited but not among the passages search returned: ", paste(bad$cite, collapse = "; "), ". ")
       else if (nrow(answer$citations)) span("Every letter and page cited is among the passages below. "),
       span(sprintf("Written by %s in %.1f s. Check it against the letters.", answer$model, answer$ms / 1000))))
+}
+
+#' The reader's verdict on a search: a row of choices, then (for the ones
+#' that take a correction) a short form, then what was recorded. `st` is
+#' NULL, list(pick = verdict, error = text) or list(done = verdict).
+REVIEW_SHORT <- c(right = "Yes", wrong_page = "Right letter, wrong page", wrong_letter = "Another letter answers it",
+                  replaced = "It shows a replaced letter", no_letter = "No letter answers this")
+review_ui <- function(res, st) {
+  has <- !is.null(res$letters) && nrow(res$letters) > 0
+  if (!is.null(st$done)) return(div(class = "review review-done", role = "status", tabindex = "-1",
+    span(sprintf("Recorded: %s. Thank you; real questions like this one are how search is tested.",
+                 tolower(REVIEW_SHORT[[st$done]]))),
+    tags$button(type = "button", class = "btn btn-link btn-sm p-0 review-again", "Change")))
+  if (!is.null(st$pick)) {
+    v <- st$pick
+    first <- if (has) res$letters$id[1] else NULL
+    return(div(class = "review review-form", role = "group", `aria-label` = REVIEW_SHORT[[v]],
+      span(class = "review-q", switch(v,
+        wrong_page = sprintf("Which page of %s answers it?", first),
+        wrong_letter = "Which letter answers it?",
+        replaced = "Which letter is in force now?")),
+      div(class = "review-fields",
+        # After a refusal, what the reader typed is put back.
+        if (v != "wrong_page") textInput("review_letter", "Letter", value = st$typed$letter %||% "",
+                                         placeholder = "APL 23-032", width = "11rem"),
+        numericInput("review_page", if (v == "wrong_page") "Page" else "Page (optional)",
+                     value = suppressWarnings(as.integer(st$typed$page %||% NA)), min = 1, step = 1, width = "7rem"),
+        # Sends the fields with the click (app.js), so the server never reads
+        # a value typed a moment before that has not reached it yet.
+        tags$button(type = "button", class = "btn btn-primary btn-sm review-save", "Record"),
+        tags$button(type = "button", class = "btn btn-link btn-sm review-cancel", "Cancel")),
+      if (!is.null(st$error)) div(class = "review-error", role = "alert", st$error),
+      p(class = "review-note", if (v == "wrong_page") "Leave the page empty if you are not sure; the letter is still recorded as right."
+        else "If you do not know which, record it anyway. It is kept, but only a named letter is used as an answer.")))
+  }
+  choices <- if (has) names(REVIEW_SHORT) else c("wrong_letter", "no_letter")
+  div(class = "review", role = "group", `aria-labelledby` = "review-q",
+    span(id = "review-q", class = "review-q",
+         if (has) "Did search find the letter that answers this?" else "Does a letter answer this?"),
+    lapply(choices, function(v) tags$button(type = "button", class = "btn btn-outline-secondary btn-sm review-choice",
+      `data-verdict` = v, title = REVIEW_VERDICTS[[v]],
+      if (!has && v == "wrong_letter") "A letter does answer it" else REVIEW_SHORT[[v]])))
 }
 
 #' A stylesheet or script, named with its modification time, so a browser
@@ -432,6 +484,80 @@ server <- function(input, output, session) {
     last_via <<- how
   }) |> bindEvent(query(), ignoreInit = TRUE)
 
+  # --- what readers ask and say about it (R/reviews.R) -------------------------
+  # Each search is logged. While the reader is still typing, a search refines the one before it rather than counting as
+  # a question of its own, the same rule the history uses above.
+  review_session <- if (REVIEWS_ON) review_session_id(session)
+  search_id <- reactiveVal(NULL)
+  review_state <- reactiveVal(NULL)
+  last_logged <- list(id = NULL, via = NULL)
+  observe({
+    q <- query()
+    review_state(NULL)
+    if (!REVIEWS_ON || !nzchar(q)) { search_id(NULL); return() }
+    res <- tryCatch(result(), error = function(e) NULL)
+    how <- via()
+    refines <- if (identical(how, "typed") && identical(last_logged$via, "typed")) last_logged$id
+    id <- log_search(CFG, res, q, session = review_session, via = how, refines = refines,
+                     version = REVIEW_VERSION, letters_indexed = letters_indexed())
+    last_logged <<- list(id = id, via = how)
+    search_id(id)
+  }) |> bindEvent(query())   # not ignoreInit: a shared link's search arrives before this first runs
+
+  output$review <- renderUI({
+    req(REVIEWS_ON, search_id())
+    review_ui(tryCatch(result(), error = function(e) NULL), review_state())
+  })
+  record_verdict <- function(v, letter = NULL, page = NULL) {
+    log_verdict(CFG, search_id(), tryCatch(result(), error = function(e) NULL), v, query(),
+                session = review_session, letter = letter, page = page)
+    review_state(list(done = v))
+  }
+  # A choice that needs no correction is recorded at once; the others ask
+  # for one first. An empty choice (Cancel, Change) goes back to the choices.
+  observe({
+    v <- clean_query(input$review_pick$verdict, max = 20)
+    if (!nzchar(v)) return(review_state(NULL))
+    req(REVIEWS_ON, search_id(), v %in% names(REVIEW_VERDICTS))
+    if (v %in% c("right", "no_letter")) record_verdict(v) else review_state(list(pick = v))
+  }) |> bindEvent(input$review_pick)
+  observe({
+    st <- review_state()
+    v <- st$pick
+    req(v, search_id())
+    res <- tryCatch(result(), error = function(e) NULL)
+    letter <- NULL
+    o <- input$review_save
+    txt <- clean_query(o$letter, max = 40)
+    st$typed <- list(letter = txt, page = clean_query(o$page, max = 6))
+    if (v %in% c("wrong_letter", "replaced") && nzchar(txt)) {
+      # Exactly one letter, and one this server lists: a field that names two
+      # is not a correction to guess from.
+      ids <- unique(c(named_ids(txt), loose_ids(txt, IDX$letters$id)))
+      if (length(ids) != 1 || !ids %in% IDX$letters$id) {
+        review_state(utils::modifyList(st, list(error = if (length(ids) > 1)
+          sprintf("\"%s\" names more than one letter. Type one, such as APL 23-032.", txt)
+          else sprintf("\"%s\" is not a letter this server lists. Type its number, such as APL 23-032.", txt))))
+        return()
+      }
+      letter <- ids
+    }
+    # A page belongs to the letter it is about: the reader's letter, or for
+    # "wrong page" the one shown. A page that letter does not have is refused.
+    about <- if (v == "wrong_page") res$letters$id[1] else letter
+    page <- suppressWarnings(as.integer(clean_query(o$page, max = 6)))
+    if (length(page) != 1 || is.na(page) || is.null(about)) page <- NULL
+    if (!is.null(page)) {
+      n <- suppressWarnings(as.integer(letter_row(about)$pages))
+      if (page < 1 || (length(n) == 1 && !is.na(n) && page > n)) {
+        review_state(utils::modifyList(st, list(error = sprintf("%s has no page %d%s.", about, page,
+          if (length(n) == 1 && !is.na(n)) sprintf("; it has %d", n) else ""))))
+        return()
+      }
+    }
+    record_verdict(v, letter, page)
+  }) |> bindEvent(input$review_save)
+
   output$banner <- renderUI(readiness_banner(ready_now()))
   output$response <- renderUI({
     if (!nzchar(query())) return(div(class = "intro",
@@ -479,6 +605,9 @@ server <- function(input, output, session) {
     n <- suppressWarnings(as.integer(r$pages))
     if (is.na(page) || page < 1 || (!is.na(n) && page > n)) page <- 1L
     open(list(id = id, page = page))
+    # What the reader opened from this search: kept as an observation, never
+    # as a label (a reader opens wrong letters too).
+    if (REVIEWS_ON) log_open(CFG, search_id(), id, page, session = review_session)
   }) |> bindEvent(input$open_letter)
   observe(open(NULL)) |> bindEvent(input$close_viewer)
   output$viewer <- renderUI({

@@ -231,6 +231,29 @@ Either way, try:
 - the term DHCS uses ("grievance", not "complaint");
 - a letter number, if you know one.
 
+### 3.9 Saying whether search was right
+
+Under the quote, a row asks "Did search find the letter that answers
+this?" Your answer is how search is tested against the questions people
+really ask.
+
+| Choice | When |
+| --- | --- |
+| **Yes** | The first letter, at the page shown, answers your question |
+| **Right letter, wrong page** | Type the right page if you know it |
+| **Another letter answers it** | Type its number, such as APL 23-032, and a page if you know it |
+| **It shows a replaced letter** | Type the letter in force now, if you know it |
+| **No letter answers this** | The letters do not cover your question |
+
+A letter you name must be one APL Search lists, and a page must be one that
+letter has; otherwise the form says so and keeps what you typed. To change
+your answer, select **Change**. Your latest answer for a question is the one
+that counts.
+
+What you search, the letters you open and what you mark are kept on the
+server to test search. A server can turn this off (`KB_REVIEWS=0`,
+Appendix A).
+
 ---
 
 ## 4. Written answers (optional)
@@ -372,6 +395,8 @@ Settings are read from `.env` in the project folder. Copy `.env.example` to
 | `KB_VIEWER` | `auto` | Where a letter opens: `auto`, the copy in the data folder when this server has the PDFs and DHCS's own copy when it has none; `local`, only the data folder's copies, for a network that cannot reach dhcs.ca.gov or an app that embeds the page; `dhcs`, always DHCS's copy |
 | `KB_APL_INBOX` | `data/inbox` | Where to save letters downloaded by hand |
 | `LHPC_DATA_DIR` | `data` | Where the index, graph and PDFs are kept |
+| `KB_REVIEWS` | `1` | Keep each question, the letters shown and opened, and readers' verdicts, to test search on real questions; `0` keeps nothing and hides the verdict row |
+| `KB_REVIEW_DIR` | `data/reviews` | Where that log is kept |
 
 ## Appendix B. Glossary
 
