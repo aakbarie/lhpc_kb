@@ -112,6 +112,12 @@ mark { background: var(--mark); padding: 0 .1em; border-radius: 2px; }
 .viewer-card.loaded .viewer-loading { display: none; }
 .viewer-card.loaded .viewer-frame { background: #fff; }
 .viewer-note { margin: 0; padding: .35rem .75rem; border-top: 1px solid var(--rule); background: var(--paper); font-size: .78rem; color: var(--ink-soft); }
+/* Full screen: the same card, and the same frame (not reloaded), over the
+   whole window. Below the dialogs' layer, so Status still opens on top. */
+.viewer-card.expanded { position: fixed; inset: 0; top: 0; height: 100vh; height: 100dvh; z-index: 1040;
+                        border: 0; border-radius: 0; }
+body.viewer-expanded { overflow: hidden; }
+.viewer-expand { font-size: inherit; text-decoration: underline; }
 
 .own-model { border-left: 3px solid var(--rule); padding-left: .9rem; margin: .25rem 0 .5rem; }
 .footer { margin-top: 2.5rem; padding-top: .8rem; border-top: 1px solid var(--rule); font-size: .8rem; color: var(--ink-soft); max-width: 90ch; }

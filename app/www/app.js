@@ -32,9 +32,13 @@
   // Letters open beside the results. A modified click (new tab, new window)
   // is left to the browser, since every link is also a real link to the letter.
   // So is any click on a phone: its own PDF viewer, full screen, reads far
-  // better than a frame a third of the width of a laptop's.
+  // better than a frame a third of the width of a laptop's. A phone is a
+  // small TOUCH screen, not any narrow window: a desktop side pane or a
+  // half-width window is narrow too, and there a new tab is a stray window
+  // in another app (an embedding app sends it to the system browser, one
+  // tab per letter). Below 992px the viewer stacks above the results.
   var opener = null;
-  var phone = window.matchMedia("(max-width: 767.98px)");
+  var phone = window.matchMedia("(max-width: 767.98px) and (pointer: coarse)");
   $(document).on("click", "a.apl-open", function (e) {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0 || phone.matches) return;
     e.preventDefault();
@@ -42,12 +46,28 @@
     send("open_letter", { id: this.getAttribute("data-id"), page: this.getAttribute("data-page"), at: Date.now() });
   });
   function closeViewer() {
+    setExpanded(false);
     send("close_viewer", Date.now());
     // Back to the link that opened it, if it is still on the page.
     if (opener && document.body.contains(opener)) opener.focus();
   }
+  // Full screen keeps the letter in the page: the card covers the window and
+  // its frame is not reloaded. Escape steps back out before it closes.
+  function setExpanded(on) {
+    var card = $(".viewer-card");
+    card.toggleClass("expanded", on);
+    $("body").toggleClass("viewer-expanded", on && card.length > 0);
+    card.find(".viewer-expand").attr("aria-pressed", on ? "true" : "false")
+      .text(on ? "Exit full screen" : "Full screen");
+  }
+  $(document).on("click", ".viewer-expand", function (e) {
+    e.preventDefault();
+    setExpanded(!$(".viewer-card").hasClass("expanded"));
+  });
   $(document).on("keydown", function (e) {
-    if (e.key === "Escape" && $("#main").hasClass("has-viewer") && !$(".modal.show").length) closeViewer();
+    if (e.key !== "Escape" || $(".modal.show").length) return;
+    if ($(".viewer-card.expanded").length) setExpanded(false);
+    else if ($("#main").hasClass("has-viewer")) closeViewer();
   });
   $(document).on("click", ".viewer-card .btn-close", function (e) { e.preventDefault(); closeViewer(); });
 
@@ -57,6 +77,8 @@
   $(document).on("shiny:value", function (e) {
     if (e.name !== "viewer") return;
     setTimeout(function () {
+      // A new letter (or none) replaced the card: the page scrolls again.
+      if (!document.querySelector(".viewer-card.expanded")) document.body.classList.remove("viewer-expanded");
       // A letter from DHCS takes a few seconds; say so until the frame loads.
       var frame = document.querySelector(".viewer-card .viewer-frame");
       if (frame) frame.addEventListener("load", function () {

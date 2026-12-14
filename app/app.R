@@ -145,7 +145,11 @@ letter_item <- function(r, res, i) {
     if (isTRUE(r$in_index) && nzchar(r$snippet)) p(class = "snippet", HTML(r$snippet)),
     if (!isTRUE(r$in_index)) p(class = "snippet missing",
       "This letter is not in the index yet. ",
-      if (!is.na(r$source_url) && nzchar(r$source_url)) tags$a(href = r$source_url, target = "_blank", rel = "noopener", "Open it on the DHCS site")),
+      # In the viewer, like every other letter, so it stays in the app. The
+      # local viewer has no copy of a letter it has not fetched: DHCS's link.
+      if (!is.na(r$source_url) && nzchar(r$source_url))
+        if (LOCAL_VIEWER) tags$a(href = r$source_url, target = "_blank", rel = "noopener", "Open it on the DHCS site")
+        else open_link(r$id, 1, "Open it on the DHCS site")),
     if (length(pages)) div(class = "pages", "Pages:",
       lapply(pages, function(pg) tagAppendAttributes(open_link(r$id, pg, pg),
                                                       `aria-label` = sprintf("%s, page %s", r$id, pg)))))
@@ -235,9 +239,11 @@ viewer_ui <- function(id, page) {
     head(
       status_badge(transform(r, superseded_by = paste(IDX$superseded_by[[id]] %||% character(), collapse = ", "))),
       span(class = "viewer-page", paste("Page", page)),
-      tags$a(href = url, target = "_blank", rel = "noopener",
-             if (LOCAL_VIEWER) "New tab" else "Open on DHCS",
-             span(class = "visually-hidden", "(opens in a new tab)")),
+      # Grows this frame to the whole window, in the page (app.js). A new tab
+      # here would leave the app: an embedding app hands it to the system
+      # browser. A modified click on the letter's link still gets one.
+      tags$button(type = "button", class = "btn btn-link btn-sm p-0 viewer-expand",
+                  `aria-pressed` = "false", "Full screen"),
       close_button()),
     div(class = "viewer-body",
       span(class = "viewer-loading", role = "status",
@@ -245,7 +251,7 @@ viewer_ui <- function(id, page) {
       tags$iframe(src = src, class = "viewer-frame", title = sprintf("%s, page %s", id, page),
                   referrerpolicy = "no-referrer")),
     if (!LOCAL_VIEWER) p(class = "viewer-note",
-      "DHCS's own copy. If DHCS asks you to confirm you are a person, do it here or open the letter on DHCS."))
+      "DHCS's own copy. If DHCS asks you to confirm you are a person, do it here in the frame."))
 }
 
 #' Answer settings: off, the server's model, or the reader's own provider,
@@ -441,11 +447,13 @@ server <- function(input, output, session) {
   })
 
   observe({
-    # Only an indexed letter that can be opened, at a page it has; anything
-    # else the browser sends is ignored.
+    # Only a letter this server lists, at an address it built itself (DHCS's,
+    # checked by dhcs_url(), or its own copy), at a page it has; anything else
+    # the browser sends is ignored. Not-yet-indexed letters open too: their
+    # address comes from the same manifest, and the alternative is a new tab.
     o <- input$open_letter
     id <- clean_query(o$id, max = 20)
-    r <- IDX$letters[IDX$letters$id == id & IDX$letters$in_index %in% TRUE, , drop = FALSE]
+    r <- IDX$letters[IDX$letters$id == id, , drop = FALSE]
     req(nrow(r) == 1, !is.null(letter_url(r)))
     page <- suppressWarnings(as.integer(unlist(o$page))[1])
     n <- suppressWarnings(as.integer(r$pages))
