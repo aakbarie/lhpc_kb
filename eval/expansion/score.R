@@ -1,8 +1,13 @@
 # Score document expansion (eval/expansion/generate.R) on both question sets.
 #
-#   Rscript eval/expansion/score.R [--words]
+#   Rscript eval/expansion/score.R [--words] [--source FILE] [--only CSV]
 #
-# --words scores search by words alone only, leaving Ollama to the generator.
+# --words   scores search by words alone only, leaving Ollama to the generator
+# --source  the generated questions, a JSON-lines file with chunk_id and
+#           questions (default data/experiments/expansion.jsonl, the local model)
+# --only    keep questions only for the passages a CSV's chunk_id column lists
+#           (data/experiments/pilot_chunks.csv), so writers are compared on
+#           the same passages
 #
 # Builds data/experiments/expansion.duckdb with three full-text indexes over
 # the same passages, tokenised as the index's own (lower case, letters only,
@@ -34,12 +39,17 @@ options(width = 200)
 
 idx <- apl_index()
 cfg <- idx$cfg
-src <- file.path(dirname(cfg$store_path), "experiments", "expansion.jsonl")
+argv <- commandArgs(TRUE)
+arg <- function(name, default) if (name %in% argv) argv[match(name, argv) + 1] else default
+src <- arg("--source", file.path(dirname(cfg$store_path), "experiments", "expansion.jsonl"))
 exp <- lapply(readLines(src, warn = FALSE), function(x) tryCatch(jsonlite::fromJSON(x), error = function(e) NULL))
-exp <- exp[!vapply(exp, is.null, NA)]
+exp <- exp[!vapply(exp, function(e) is.null(e) || !length(e$questions), NA)]
 qtext <- stats::setNames(vapply(exp, function(e) paste(e$questions, collapse = "\n"), ""),
                          vapply(exp, function(e) as.character(e$chunk_id), ""))
 qtext <- qtext[!duplicated(names(qtext))]
+only <- arg("--only", NA)
+if (!is.na(only)) qtext <- qtext[names(qtext) %in% as.character(utils::read.csv(only)$chunk_id)]
+cat(sprintf("Questions from %s%s\n", src, if (is.na(only)) "" else paste0(", only passages in ", only)))
 
 ch <- dbGetQuery(idx$con, sprintf("SELECT e.chunk_id, d.text[e.start:e.end] AS text FROM embeddings e JOIN documents d USING (doc_id)
                                     WHERE e.plan_id = '%s'", SEARCH_SOURCE))
@@ -180,7 +190,7 @@ res <- rbind(
   run("words: passage, questions as a lane", words, bm25_fused),
   run("words: passage, question translated", words, function(t, k) bm25_weighted("text", translated(t), k)),
   run("words: passage + questions, translated", words, function(t, k) bm25_weighted("expanded", translated(t), k)),
-  if (!"--words" %in% commandArgs(TRUE)) rbind(
+  if (!"--words" %in% argv) rbind(
     run("shipped: two models + words", both),
     run("shipped, words with questions", both, function(t, k) bm25_on("expanded", t, k)),
     run("shipped, questions as a lane", both, bm25_fused),
@@ -188,7 +198,8 @@ res <- rbind(
 num <- c("first", "top3", "top8", "mrr", "lay_first")
 res[num] <- lapply(res[num], round, 2); res$ms <- round(res$ms)
 print(res, row.names = FALSE)
-f <- file.path("eval", "results", format(Sys.time(), "expansion-%Y%m%d-%H%M.csv"))
+tag <- sub("\\.jsonl$", "", basename(src))
+f <- file.path("eval", "results", format(Sys.time(), paste0("expansion-", tag, if (!is.na(only)) "-pilot", "-%Y%m%d-%H%M.csv")))
 dir.create(dirname(f), showWarnings = FALSE)
 utils::write.csv(res, f, row.names = FALSE)
 cat("\n", f, "\n")
