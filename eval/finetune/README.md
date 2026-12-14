@@ -7,11 +7,14 @@ The generated questions (`eval/expansion`) are used here as training pairs: each
 | Pairs: 8,100 to train on, 900 held-out questions on 300 other passages | `Rscript eval/finetune/pairs.R` |
 | Train: 3 epochs, in-batch negatives, never one passage twice in a batch, about 25 min on an M4 | `.venv/bin/python eval/finetune/train.py --mini 8` |
 | Compare with the models search uses, on the held-out questions | `.venv/bin/python eval/finetune/compare.py` |
-| Serve the tuned model on Ollama's `/api/embed`, for evaluation only | `.venv/bin/python eval/finetune/serve.py` |
-| Build lanes over all 12,118 passages | `KB_OLLAMA_URL=http://localhost:11435 Rscript scripts/embed_experiment.R minilm-apl apl-minilm` |
-| Score the app's own search | `KB_OLLAMA_URL=http://localhost:11435 Rscript eval/run_eval.R --set hard` |
+| Convert to GGUF (llama.cpp's converter, in `data/tools/llama.cpp`) | `.venv/bin/python data/tools/llama.cpp/convert_hf_to_gguf.py data/models/all-minilm-l6-v2-apl/final --outfile data/models/apl-minilm.gguf --outtype f16` |
+| Load into Ollama (46 MB; a Modelfile of `FROM ./apl-minilm.gguf` and `PARAMETER num_ctx 512`) | `cd data/models && ollama create apl-minilm -f Modelfile.apl-minilm` |
+| Build lanes over all 12,118 passages, 1.4 min each | `Rscript scripts/embed_experiment.R minilm-apl apl-minilm` |
+| Score the app's own search | `Rscript eval/run_eval.R --set hard` |
 
 The pairs come from the Fable pilot: 3,000 passages with three questions each. None of these passages is on a page the harder set's questions were written from. Python tools live in `.venv/` (`torch`, `sentence-transformers`); models and lanes live in `data/models/` and `data/experiments/`, which git does not track.
+
+Ollama's vectors for the converted models match the training library's (cosine 1.0000 on 50 questions and 50 whole passages each), and the eval gives the same numbers through Ollama as through `serve.py`, a stand-in that answers Ollama's `/api/embed` straight from the model folders. `serve.py` is kept for scoring a model before it is converted.
 
 `--mini 8` matters on a 16 GB Mac. With mini-batches of 32 at 512 tokens, attention needs several GB and the machine swaps (9 GB of swap, minutes per step). The mini-batch size changes memory use only, not the loss. MPS also needs eager attention, because PyTorch's fused attention on MPS cannot apply dropout.
 
@@ -45,4 +48,14 @@ The standard set stays at 0.95 / 0.96 / 0.96 / 0.97 in every configuration excep
 
 **Caveat.** The harder set was also written by Claude subagents, from other pages, so a shared writing style may account for part of the gain. On 102 questions, 8 gained against 3 lost is consistent but not yet conclusive. Reviewed questions from real users (`eval/reviewed`) are the test that settles it.
 
-**To ship.** Ollama has to serve the tuned model. This Ollama imports safetensors only through MLX, which does not take BERT models, so the model has to be converted to GGUF (llama.cpp's `convert_hf_to_gguf.py`) and created from that. `serve.py` is an evaluation stand-in, not meant for serving the app.
+**Speed.** Timed on the harder set with quotes on, the question-vector cache cleared before every question, and models warm:
+
+| Setup | Median | p90 | Max |
+|---|---|---|---|
+| Shipped | 73 ms | 81 ms | 89 ms |
+| + MiniLM tuned | 79 ms | 88 ms | 104 ms |
+| MiniLM tuned in place of EmbeddingGemma | **59 ms** | **65 ms** | **71 ms** |
+
+Embedding one question takes a median 5.6 ms with the tuned MiniLM, against 19.3 ms for EmbeddingGemma and 14.2 ms for nomic-embed-text. The tuned lane is 384 dimensions, half of EmbeddingGemma's 768, and its model is 46 MB against 378 MB.
+
+This Ollama imports safetensors only through MLX, which does not take BERT models; that is why the model goes through GGUF.
