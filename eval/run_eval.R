@@ -117,7 +117,10 @@ for (tag in c("minilm", "minilm-apl")) if (file.exists(file.path(dirname(idx$cfg
   label <- if (tag == "minilm") "MiniLM" else "MiniLM tuned"
   configs[[paste("  +", label)]] <- search_opts(vector_lanes = c(both, tag), excerpt = FALSE)
   configs[[paste(" ", label, "in place of EmbeddingGemma")]] <- search_opts(vector_lanes = c("main", tag), excerpt = FALSE)
+  # Hosts with no model server (Posit Connect Cloud): the one lane small enough to run inside R.
+  if (tag == "minilm-apl") configs[["  MiniLM tuned alone"]] <- search_opts(vector_lanes = tag, excerpt = FALSE)
 }
+configs[["  words only (no embeddings)"]] <- search_opts(vector_lanes = character(), excerpt = FALSE)
 if ("--quick" %in% argv) configs <- configs["+ program map (shipped)"]
 if (set != "default") configs <- configs[!grepl("graph spread|citation prior", names(configs))]
 

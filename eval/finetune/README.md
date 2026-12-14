@@ -38,6 +38,10 @@ Ollama's vectors for the converted models match the training library's (cosine 1
 | MiniLM, untouched, in place of EmbeddingGemma | 0.56 | 0.75 | 0.85 | 0.66 |
 | + MiniLM tuned | **0.68** | **0.83** | **0.92** | **0.77** |
 | MiniLM tuned in place of EmbeddingGemma | 0.66 | 0.81 | 0.92 | 0.76 |
+| MiniLM tuned alone, no other model (a host with no model server) | 0.57 | 0.82 | 0.92 | 0.70 |
+| Words only, no embeddings | 0.44 | 0.60 | 0.72 | 0.54 |
+
+With the tuned MiniLM alone, the best passage's cosine distance runs higher (median 0.50 against 0.33 with nomic first), so the 0.42 "nothing matched well" threshold, set for nomic, would flag 85 of 110 questions. A host that uses it alone needs its own threshold.
 
 Question by question against the shipped search:
 
