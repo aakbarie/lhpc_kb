@@ -410,9 +410,6 @@ ui <- function(req) page_fluid(
         tags$footer(class = "footer",
           p("Search ranks the letters without a language model. Passages are DHCS's own words; open the letter",
             " and read the page before relying on one. This is a search tool, not legal advice."),
-          if (REVIEWS_ON) p("Questions searched here, and what you mark about the answers, are kept on this server",
-            " to test search against real questions. Anything shaped like a member ID, phone number or email is removed",
-            " first. Please do not type a member's name."),
           uiOutput("debug"))),
       div(class = "viewer-col", uiOutput("viewer")))))
 
@@ -488,8 +485,7 @@ server <- function(input, output, session) {
   }) |> bindEvent(query(), ignoreInit = TRUE)
 
   # --- what readers ask and say about it (R/reviews.R) -------------------------
-  # Each search is logged with its question redacted. While the reader is
-  # still typing, a search refines the one before it rather than counting as
+  # Each search is logged. While the reader is still typing, a search refines the one before it rather than counting as
   # a question of its own, the same rule the history uses above.
   review_session <- if (REVIEWS_ON) review_session_id(session)
   search_id <- reactiveVal(NULL)

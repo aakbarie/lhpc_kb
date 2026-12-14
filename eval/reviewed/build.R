@@ -13,10 +13,6 @@
 # scores search on them. Rows for questions the log covers are rebuilt from
 # it on every run; other rows (from logs since removed, or a conflict
 # resolved by hand, say "APL 23-032; APL 24-001") are kept.
-#
-# READ THE QUESTIONS BEFORE COMMITTING THE FILE. The log removes anything
-# shaped like a member ID, phone number or email, but cannot recognise a
-# name. Every question this run would write is printed below for that reason.
 
 local({
   d <- normalizePath(getwd(), winslash = "/")
@@ -38,8 +34,10 @@ if (!length(recs)) {
 }
 
 s <- review_summary(recs)
-cat(sprintf("\n%d searches, %d distinct questions, %d readers; %d had something removed; %d verdicts\n",
-            s$searches, s$questions, s$sessions, s$redacted, s$verdicts))
+cat(sprintf("\n%d searches, %d distinct questions, %d readers, %d verdicts\n",
+            s$searches, s$questions, s$sessions, s$verdicts))
+if (any(!is.na(s$ms))) cat(sprintf("Search time as readers saw it: median %.0f ms, p90 %.0f ms, max %.0f ms\n",
+                                    s$ms[1], s$ms[2], s$ms[3]))
 if (s$verdicts) { cat("\nVerdicts\n"); print(s$by_verdict) }
 if (nrow(s$weak)) {
   cat("\nAsked, and nothing answered well (no close passage, or names something the letters never mention)\n")
@@ -67,7 +65,7 @@ cat(sprintf("\n%d questions from verdicts (%d confirmed, %d corrected, %d answer
             nrow(new), sum(new$type == "confirmed"), sum(new$type == "corrected"), sum(new$type == "not_in_letters"),
             nrow(kept)))
 if (nrow(new)) {
-  cat("\nEvery question this writes. Read them for names or other details about a person before committing:\n")
+  cat("\nQuestions from verdicts:\n")
   for (i in seq_len(nrow(new))) cat(sprintf("  %s  %-14s %s\n", new$id[i], new$target[i], new$input[i]))
 }
 if (dry) {

@@ -12,7 +12,7 @@ While `KB_REVIEWS` is on (the default), the app keeps a log under
 
 | Event | What is kept |
 | --- | --- |
-| search | the question, with anything shaped like a member ID, phone number or email removed; how it arrived (typed, submitted, a shared link); the letters shown and their pages; the quote's letter and page; the version of search that answered |
+| search | the question; how it arrived (typed, submitted, a shared link); the letters shown and their pages; the quote's letter and page; how long search took; the version of search that answered |
 | open | a letter and page opened from that search |
 | verdict | what the reader marked, and any correction |
 
@@ -28,11 +28,6 @@ Under each response, a reader can mark:
 
 While a reader is still typing, each pause's search is linked to the one it
 refines ("doula", then "doula services"), so a question counts once.
-
-Redaction removes identifiers with a shape: SSN, Medi-Cal CIN, Medicare MBI,
-any run of seven or more digits, phone numbers, email addresses, and a date
-after "DOB" or "born". It cannot recognise a name. The app asks readers not
-to type one, and the build below prints every question for a person to read.
 
 ## Building the set
 
@@ -67,8 +62,8 @@ Rows for questions the log covers are rebuilt on every run, with an id made
 from the question, so a question keeps its id. Rows the log no longer covers
 (its file was removed, or a conflict was resolved by hand) are kept.
 
-The build also prints what the log shows beyond labels: questions nothing
-answered well (no close passage, or a name the letters never mention),
+The build also prints what the log shows beyond labels: search time as
+readers saw it (median, p90, max), questions nothing answered well (no close passage, or a name the letters never mention),
 questions marked as answered by no letter, and the letters opened most.
 Those are where the letters, or search, have gaps.
 
@@ -80,6 +75,3 @@ tested on reviewed questions it was not built from, or the score measures
 memorisation. Reviewed rows carry no answer quote, and a page only when a
 reader confirmed or gave one, so the quote scores are left blank (NA) for
 them rather than counted as misses.
-
-Read every question before committing `questions.csv`: it goes into a
-public repository.

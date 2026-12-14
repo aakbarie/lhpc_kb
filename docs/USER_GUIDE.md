@@ -251,9 +251,8 @@ your answer, select **Change**. Your latest answer for a question is the one
 that counts.
 
 What you search, the letters you open and what you mark are kept on the
-server. Anything shaped like a member ID, phone number or email is removed
-before anything is written. A name cannot be recognised, so do not type a
-member's name. A server can turn this off (`KB_REVIEWS=0`, Appendix A).
+server to test search. A server can turn this off (`KB_REVIEWS=0`,
+Appendix A).
 
 ---
 
@@ -396,7 +395,7 @@ Settings are read from `.env` in the project folder. Copy `.env.example` to
 | `KB_VIEWER` | `auto` | Where a letter opens: `auto`, the copy in the data folder when this server has the PDFs and DHCS's own copy when it has none; `local`, only the data folder's copies, for a network that cannot reach dhcs.ca.gov or an app that embeds the page; `dhcs`, always DHCS's copy |
 | `KB_APL_INBOX` | `data/inbox` | Where to save letters downloaded by hand |
 | `LHPC_DATA_DIR` | `data` | Where the index, graph and PDFs are kept |
-| `KB_REVIEWS` | `1` | Keep each question (identifiers removed), the letters shown and opened, and readers' verdicts, to test search on real questions; `0` keeps nothing and hides the verdict row |
+| `KB_REVIEWS` | `1` | Keep each question, the letters shown and opened, and readers' verdicts, to test search on real questions; `0` keeps nothing and hides the verdict row |
 | `KB_REVIEW_DIR` | `data/reviews` | Where that log is kept |
 
 ## Appendix B. Glossary

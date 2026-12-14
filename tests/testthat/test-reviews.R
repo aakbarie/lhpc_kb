@@ -1,28 +1,5 @@
-# The question log and readers' verdicts (R/reviews.R): what is removed
-# before anything is written, and what a verdict may and may not teach.
-
-test_that("identifiers with a shape are removed before a question is kept", {
-  r <- function(q) redact_question(q)$text
-  expect_equal(r("member 123-45-6789 needs a ride"), "member [ID] needs a ride")
-  expect_equal(r("CIN 91234567A is asking about doula care"), "CIN [ID] is asking about doula care")
-  expect_equal(r("mbi 1EG4-TE5-MK73 dual eligible"), "mbi [ID] dual eligible")
-  expect_equal(r("MBI 1EG4TE5MK73"), "MBI [ID]")
-  expect_equal(r("call her at (510) 555-0134 about NEMT"), "call her at [PHONE] about NEMT")
-  expect_equal(r("email jane.doe@example.org re grievance"), "email [EMAIL] re grievance")
-  expect_equal(r("DOB 03/14/1987, can she get CBAS?"), "DOB [DATE OF BIRTH], can she get CBAS?")
-  expect_equal(r("born on March 14, 1987 and pregnant"), "born on [DATE OF BIRTH] and pregnant")
-  expect_equal(r("member id 000123456789 transportation"), "member id [ID] transportation")
-  expect_setequal(redact_question("123-45-6789 or 510-555-0134")$kinds, c("ssn", "phone"))
-})
-
-test_that("the numbers a question about the letters needs are kept", {
-  keep <- c("Is APL 21-012 still in effect?", "APL 23032 requirements", "what changed in 2019-2020",
-            "In 2019, which APL set threshold languages?", "effective January 1, 2024 for ECM",
-            "CPT 99213 telehealth", "HCPCS T1017 billing", "ZIP 94612 network adequacy",
-            "the 834 file", "$25,000 threshold", "within 14 calendar days")
-  for (q in keep) expect_equal(redact_question(q)$text, q, info = q)
-  expect_length(redact_question("doula services")$kinds, 0)
-})
+# The question log and readers' verdicts (R/reviews.R): what is written, and
+# what a verdict may and may not teach.
 
 test_that("case, spacing and punctuation do not make a different question", {
   expect_equal(question_key("Doula  services?"), question_key("doula services"))
@@ -94,16 +71,16 @@ test_that("the log is written as JSON lines, read back, and never breaks on a ba
   res <- list(letters = data.frame(id = c("APL 22-006", "APL 23-032"), page = c(3L, 1L)),
               excerpt = list(id = "APL 22-006", page = 4L), intent = "content", trace = list(total_ms = 12))
   s1 <- log_search(cfg, res, "doula", session = "s1", via = "typed")
-  s2 <- log_search(cfg, res, "doula services for 91234567A", session = "s1", via = "typed", refines = s1)
+  s2 <- log_search(cfg, res, "doula services", session = "s1", via = "typed", refines = s1)
   log_open(cfg, s2, "APL 22-006", 4, session = "s1")
-  log_verdict(cfg, s2, res, "right", "doula services for 91234567A", session = "s1")
+  log_verdict(cfg, s2, res, "right", "doula services", session = "s1")
   cat("{not json\n", file = review_file(cfg), append = TRUE)
   recs <- read_reviews(cfg)
   expect_length(recs, 4)
   s <- review_searches(recs)
   expect_equal(s$final, c(FALSE, TRUE))            # the first was refined while typing
-  expect_equal(s$question[2], "doula services for [ID]")
-  expect_true(s$redacted[2])
+  expect_equal(s$question[2], "doula services")
+  expect_equal(s$ms, c(12, 12))
   f <- fold_reviews(recs)
   expect_equal(f$target, "APL 22-006"); expect_equal(f$page, 4L)   # the quote's page, from the first letter
   # Off means nothing is written.

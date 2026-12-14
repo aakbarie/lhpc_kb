@@ -177,9 +177,8 @@ whatever already ranks first, and a prior can only be tested on questions
 it was not built from, so the order here is: capture, grow a held-out set,
 then try each prior against it. Nothing in ranking changes yet.
 
-- **Kept.** Each question, with anything shaped like a member ID, phone
-  number or email removed; the letters and pages shown; the letters opened;
-  and a verdict, if the reader gives one, under the response: *Yes*,
+- **Kept.** Each question; the letters and pages shown and how long search
+  took; the letters opened; and a verdict, if the reader gives one, under the response: *Yes*,
   *Right letter, wrong page*, *Another letter answers it*, *It shows a
   replaced letter*, *No letter answers this*. One JSON line per event, in
   `data/reviews/`. `KB_REVIEWS=0` turns it all off.
@@ -188,8 +187,8 @@ then try each prior against it. Nothing in ranking changes yet.
   disagree cancel out and are reported; a correction (the miss no log can
   show) is kept apart as the most valuable record.
 - **Used.** `Rscript eval/reviewed/build.R` folds verdicts into a question
-  set in the harder set's format, prints every question to read for names
-  before it is committed, and lists the questions nothing answered well.
+  set in the harder set's format, and reports search time as readers saw
+  it and the questions nothing answered well.
   `Rscript eval/run_eval.R --set reviewed` scores search on it. See
   [eval/reviewed](eval/reviewed/README.md).
 
@@ -211,7 +210,7 @@ R/readiness.R         what is present, what is missing, how to fix it
 R/fetch*.R            letter acquisition (Internet Archive, DHCS manifest)
 R/ingest.R            PDF to page-anchored passages in DuckDB (ragnar)
 R/graph.R             supersession and citation graph
-R/reviews.R           question log, redaction, readers' verdicts and the rules that fold them into labels
+R/reviews.R           question log, readers' verdicts and the rules that fold them into labels
 plans/programs.yml    program map: renamings, replacements, components
 eval/                 questions with known answers, and the evaluation (eval/reviewed: readers' own)
 tests/                unit tests and end-to-end checks on the built index

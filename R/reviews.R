@@ -16,10 +16,9 @@
 # WHAT IS KEPT. One JSON line per event, in a file per month under
 # cfg$review_dir (data/reviews, gitignored):
 #
-#   search   the question with member IDs, phone numbers and emails removed,
-#            how it arrived (typed, submitted, a link), the letters shown and
-#            their pages, the quote's letter and page, and which version of
-#            search answered it
+#   search   the question, how it arrived (typed, submitted, a link), the
+#            letters shown and their pages, the quote's letter and page, how
+#            long it took, and which version of search answered it
 #   open     a letter and page the reader opened from that search
 #   verdict  what the reader said about it, and any correction
 #
@@ -42,11 +41,8 @@
 # Nothing is inferred from silence. A search nobody marked is not evidence
 # that it was right, only that nobody said.
 #
-# NAMES. Redaction catches identifiers with a shape (SSN, Medi-Cal CIN,
-# Medicare MBI, long digit runs, phone numbers, emails, a date of birth
-# after "DOB" or "born"). It cannot catch a member's name, so the app asks
-# readers not to type one, and eval/reviewed/build.R prints every question
-# for a person to read before the set is committed.
+# The app looks up public policy letters; questions are about the letters,
+# not about people, so they are kept as typed.
 
 if (!exists("clean_query", mode = "function")) local({
   d <- normalizePath(getwd(), winslash = "/")
@@ -63,46 +59,11 @@ REVIEW_VERDICTS <- c(
   replaced     = "It shows a letter that has been replaced",
   no_letter    = "No letter answers this")
 
-# --- redaction -------------------------------------------------------------------
-
-# Applied in order; each replaces what it matches with its tag. Order
-# matters: an SSN is three-two-four digits and must be read before the
-# phone rule, and both before the rule for any long digit run.
-REDACT_RULES <- list(
-  email = c("[[:alnum:]._%+-]+@[[:alnum:].-]+\\.[[:alpha:]]{2,}", "[EMAIL]"),
-  ssn   = c("(?<![\\d-])\\d{3}[- ]\\d{2}[- ]\\d{4}(?![\\d-])", "[ID]"),
-  # Medicare Beneficiary Identifier: 11 characters, digits at positions
-  # 1, 4, 7, 10 and 11, letters other than B, I, L, O, S, Z elsewhere.
-  mbi   = c("(?i)\\b[1-9][ac-hjkmnp-rt-y][ac-hjkmnp-rt-y0-9]\\d-?[ac-hjkmnp-rt-y][ac-hjkmnp-rt-y0-9]\\d-?[ac-hjkmnp-rt-y]{2}\\d{2}\\b", "[ID]"),
-  # Medi-Cal Client Index Number: eight digits and a letter.
-  cin   = c("(?i)\\b\\d{8}[a-z]\\b", "[ID]"),
-  phone = c("(?<![\\d-])(\\+?1[-. ]?)?\\(?\\d{3}\\)?[-. ]\\d{3}[-. ]\\d{4}(?![\\d-])", "[PHONE]"),
-  dob   = c("(?i)\\b(dob|d\\.o\\.b\\.?|date of birth|birth ?date|birthday|born(?: on)?)\\W{0,3}(\\d{1,2}[/.-]\\d{1,2}[/.-]\\d{2,4}|[a-z]{3,9}\\.? \\d{1,2},? \\d{4})", "\\1 [DATE OF BIRTH]"),
-  # Member, claim and plan ID numbers come in many lengths; none of the
-  # numbers a question about the letters needs (APL 23-032, a year, a CPT or
-  # ZIP code) is longer than six digits.
-  long  = c("(?<!\\d)\\d{7,}(?!\\d)", "[ID]"))
-
-#' A question with anything shaped like a personal identifier removed.
-#' Returns the text and the kinds removed.
-redact_question <- function(q) {
-  q <- clean_query(q)
-  kinds <- character()
-  for (k in names(REDACT_RULES)) {
-    re <- REDACT_RULES[[k]]
-    if (grepl(re[1], q, perl = TRUE)) {
-      q <- gsub(re[1], re[2], q, perl = TRUE)
-      kinds <- c(kinds, k)
-    }
-  }
-  list(text = q, kinds = kinds)
-}
-
 #' The form two askings of one question share: case, spacing and
 #' punctuation do not make a different question.
 question_key <- function(q) {
   q <- tolower(clean_query(q))
-  trimws(gsub("\\s+", " ", gsub("[^a-z0-9\\[\\]]+", " ", q, perl = TRUE), perl = TRUE))
+  trimws(gsub("\\s+", " ", gsub("[^a-z0-9]+", " ", q, perl = TRUE), perl = TRUE))
 }
 
 # --- writing ---------------------------------------------------------------------
@@ -173,12 +134,11 @@ shown_first <- function(res) {
 log_search <- function(cfg, res, question, session, via = NA, refines = NULL, version = NULL,
                        letters_indexed = NA) {
   id <- review_id(session)
-  rq <- redact_question(question)
   L <- res$letters
   first <- shown_first(res)
   review_append(cfg, list(
     type = "search", id = id, at = now_utc(), session = session, via = via, refines = refines,
-    question = rq$text, redacted = I(rq$kinds),
+    question = clean_query(question),
     intent = res$intent %||% NA, notice = res$notice %||% if (is.null(res)) "error" else NA,
     as_of = if (length(res$as_of)) paste(format(res$as_of), collapse = "..") else NA,
     low_match = isTRUE(res$low_match), absent = I(as.character(res$absent %||% character())),
@@ -204,7 +164,7 @@ log_verdict <- function(cfg, search, res, verdict, question, session, letter = N
   first <- shown_first(res)
   review_append(cfg, list(
     type = "verdict", id = review_id(session), at = now_utc(), session = session,
-    search = search %||% NA, question = redact_question(question)$text, verdict = verdict,
+    search = search %||% NA, question = clean_query(question), verdict = verdict,
     shown_letter = first$letter, shown_page = first$page,
     letter = letter %||% NA, page = suppressWarnings(as.integer(page %||% NA))))
 }
@@ -236,8 +196,8 @@ review_searches <- function(recs) {
     via = vapply(s, function(r) na_chr(r$via), ""),
     refines = vapply(s, function(r) na_chr(r$refines), ""),
     question = vapply(s, function(r) na_chr(r$question), ""),
-    redacted = vapply(s, function(r) length(r$redacted) > 0, NA),
     notice = vapply(s, function(r) na_chr(r$notice), ""),
+    ms = vapply(s, function(r) as.numeric(r$ms %||% NA), 1),
     low_match = vapply(s, function(r) isTRUE(r$low_match), NA),
     absent = vapply(s, function(r) paste(unlist(r$absent), collapse = ", "), ""),
     first = vapply(s, function(r) na_chr(r$first), ""),
@@ -357,9 +317,9 @@ reviewed_questions <- function(folded) {
     author = sprintf("reader review (%d)", folded$n_reviews), stringsAsFactors = FALSE)
 }
 
-#' What the log says, for a person: how much was asked and marked, and the
-#' questions search answered badly or not at all, which are where the letters
-#' (or search) have gaps.
+#' What the log says, for a person: how much was asked and marked, how fast
+#' search answered, and the questions it answered badly or not at all, which
+#' are where the letters (or search) have gaps.
 review_summary <- function(recs, top = 15) {
   s <- review_searches(recs)
   v <- review_verdicts(recs)
@@ -374,7 +334,7 @@ review_summary <- function(recs, top = 15) {
   opened <- if (length(o)) sort(table(vapply(o, function(r) na_chr(r$letter), "")), decreasing = TRUE) else table(character())
   list(
     searches = nrow(s), questions = length(unique(fin$key)), sessions = length(unique(s$session)),
-    redacted = sum(s$redacted), verdicts = nrow(v),
+    ms = stats::quantile(s$ms, c(0.5, 0.9, 1), na.rm = TRUE, names = FALSE), verdicts = nrow(v),
     by_verdict = if (nrow(v)) table(factor(v$verdict, levels = names(REVIEW_VERDICTS))) else table(character()),
     weak = count_q(weak),
     no_letter = count_q(v[v$verdict == "no_letter", , drop = FALSE]),

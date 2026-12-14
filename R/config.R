@@ -103,10 +103,10 @@ kb_config <- function() {
     azure_api_version  = env_chr("AZURE_OPENAI_API_VERSION", "2024-10-21"),
 
     # --- learning from use (R/reviews.R) -------------------------------------
-    # Keep each question asked (member IDs, phone numbers and emails removed),
-    # the letters it returned, the letters opened, and what a reader says about
-    # the answer, so a change to search can be measured on real questions
-    # (eval/reviewed). Off: nothing is written and no verdict buttons show.
+    # Keep each question asked, the letters it returned and how fast, the
+    # letters opened, and what a reader says about the answer, so a change to
+    # search can be measured on real questions (eval/reviewed). Off: nothing
+    # is written and no verdict buttons show.
     reviews    = env_lgl("KB_REVIEWS", TRUE),
     review_dir = env_chr("KB_REVIEW_DIR", file.path(dirname(paths$catalog), "reviews"))
   )
