@@ -95,8 +95,15 @@ letter_row <- function(id) IDX$letters[IDX$letters$id %in% id, , drop = FALSE]
 
 #' A link that opens a letter in the viewer. It is also a real link to the
 #' letter, so a middle-click or a blocked script still gets the reader there.
+#' A local server missing this letter's PDF still links it: the viewer says
+#' there is no copy here and offers DHCS's outside the app (never in its
+#' frame), and the href is DHCS's, for a modified click or a phone.
 open_link <- function(id, page, label, r = letter_row(id)) {
   href <- letter_url(r, page)
+  if (is.null(href) && !is.null(r) && nrow(r)) {
+    d <- dhcs_url(r$source_url[1])
+    if (!is.null(d)) href <- sprintf("%s#page=%d", d, as.integer(page %||% 1))
+  }
   if (is.null(href)) return(span(label))
   tags$a(href = href, target = "_blank", class = "apl-open", `data-id` = id,
          `data-page` = as.integer(page %||% 1), label)
@@ -237,7 +244,8 @@ viewer_ui <- function(id, page) {
   if (is.null(url)) return(div(class = "viewer-card",
     head(close_button()),
     div(class = "p-3",
-      p(if (LOCAL_VIEWER) "The PDF of this letter is not on this server, though its text is indexed."
+      p(if (!isTRUE(r$in_index)) "This letter is not in the index yet, and this server has no copy of it."
+        else if (LOCAL_VIEWER) "The PDF of this letter is not on this server, though its text is indexed."
         else "DHCS's address for this letter is not known, though its text is indexed."),
       if (!is.null(dhcs)) external_link(dhcs, "Read it on dhcs.ca.gov"))))
   # The frame is rebuilt on every open, so a second page of the same letter
@@ -461,10 +469,12 @@ server <- function(input, output, session) {
     # checked by dhcs_url(), or its own copy), at a page it has; anything else
     # the browser sends is ignored. Not-yet-indexed letters open too: their
     # address comes from the same manifest, and the alternative is a new tab.
+    # A letter with no address here opens too: viewer_ui() then shows no
+    # frame, only that this server has no copy, with DHCS's link if known.
     o <- input$open_letter
     id <- clean_query(o$id, max = 20)
     r <- IDX$letters[IDX$letters$id == id, , drop = FALSE]
-    req(nrow(r) == 1, !is.null(letter_url(r)))
+    req(nrow(r) == 1)
     page <- suppressWarnings(as.integer(unlist(o$page))[1])
     n <- suppressWarnings(as.integer(r$pages))
     if (is.na(page) || page < 1 || (!is.na(n) && page > n)) page <- 1L
