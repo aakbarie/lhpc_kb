@@ -140,9 +140,10 @@ kb_readiness <- function(cfg = kb_config()) {
   pdfs <- if (dir.exists(file.path(cfg$pdf_dir, "dhcs_apl")))
     list.files(file.path(cfg$pdf_dir, "dhcs_apl"), pattern = "\\.pdf$", ignore.case = TRUE)
   else character()
-  # With the default viewer, letters open from dhcs.ca.gov and the PDFs are
-  # only read when the index is built or refreshed.
-  local_viewer <- identical(cfg$viewer, "local")
+  # With the PDFs, letters open from this server (KB_VIEWER=auto); without
+  # them, from dhcs.ca.gov, and the PDFs are only read to build the index.
+  # Only KB_VIEWER=local makes them required.
+  local_viewer <- identical(kb_viewer(cfg), "local")
   rows$pdfs <- readiness_row("pdfs", "Letter PDFs",
     if (length(pdfs)) "ok" else if (local_viewer) "missing" else "optional",
     paste0(if (length(pdfs)) sprintf("%s PDFs", format(length(pdfs), big.mark = ","))
