@@ -232,6 +232,29 @@ test_that("a flattened table is not quoted as a sentence", {
   expect_false(tableish("12 34 56"))
 })
 
+test_that("a model that fails rests only itself, and a lane that cannot be used is never embedded for", {
+  # Nothing listens on port 9: every call fails at once.
+  cfg <- list(embed_provider = "ollama", embed_model = "main-model", ollama_base_url = "http://127.0.0.1:9")
+  old <- .search_cache$embed_down
+  on.exit(.search_cache$embed_down <- old)
+  .search_cache$embed_down <- list()
+  expect_null(embed_question("x", cfg, "optional-model"))
+  expect_s3_class(.search_cache$embed_down[["optional-model"]], "POSIXct")
+  expect_null(.search_cache$embed_down[["main-model"]])        # the main model is not rested by it
+  # A lane that is not built has no path, so search skips it before embedding.
+  dir <- withr::local_tempdir()
+  idx <- list(cfg = list(store_path = file.path(dir, "index.duckdb"), embed_model_2 = "gemma-x"))
+  expect_null(side_lane_path(idx, "gemma"))
+})
+
+test_that("lanes.R loads what it needs when sourced on its own", {
+  out <- system2(file.path(R.home("bin"), "Rscript"),
+                 c("-e", shQuote(sprintf("source('%s'); cat(exists('kb_config'), exists('%%||%%'))",
+                                         file.path(root, "R", "lanes.R")))),
+                 stdout = TRUE, stderr = FALSE)
+  expect_equal(tail(out, 1), "TRUE TRUE")
+})
+
 test_that("a second lane is searched only when it matches the index and the model", {
   dir <- withr::local_tempdir()
   cfg <- list(store_path = file.path(dir, "index.duckdb"), embed_model_2 = "gemma-x")
@@ -332,3 +355,52 @@ test_that("an as-of question's quote is not discounted for a letter in force on 
   expect_true(in_force(idx, r$excerpt$id, r$as_of))
 })
 
+
+test_that("quote sentences come from the sentence store, and only the missing ones are embedded", {
+  dir <- withr::local_tempdir()
+  cfg <- list(store_path = file.path(dir, "index.duckdb"), embed_provider = "ollama",
+              embed_model = "nomic-embed-text", ollama_base_url = "http://ollama.invalid")
+  s <- c("The MCP must cover doula services for every member who asks.",
+         "Plans must report each quarter to the Managed Care Operations Division.",
+         "A sentence added after the store was built, so it is not stored.")
+  dir.create(dirname(lane_path(cfg, "sentences")))
+  sc <- DBI::dbConnect(duckdb::duckdb(), lane_path(cfg, "sentences"))
+  DBI::dbExecute(sc, "CREATE TABLE sent (md5 VARCHAR, embedding FLOAT[3])")
+  DBI::dbExecute(sc, sprintf("INSERT INTO sent VALUES ('%s', [1, 0, 0]), ('%s', [0, 1, 0])",
+                             sentence_key(s[1]), sentence_key(s[2])))
+  DBI::dbWriteTable(sc, "meta", data.frame(model = main_embed_model(cfg), sentences = 2L, dims = 3L, built = "now"))
+  DBI::dbDisconnect(sc, shutdown = TRUE)
+
+  con <- DBI::dbConnect(duckdb::duckdb(), array = "matrix")
+  withr::defer(DBI::dbDisconnect(con, shutdown = TRUE))
+  idx <- list(con = con, cfg = cfg)
+  .search_cache$sent_key <- NULL
+  .search_cache$embed_down <- list()
+  asked <- list()
+  httr2::local_mocked_responses(function(req) {
+    asked[[length(asked) + 1]] <<- unlist(req$body$data$input)
+    httr2::response_json(body = list(embeddings = list(c(0, 0, 1))))
+  })
+  v <- sentence_vectors(idx, s)
+  expect_equal(unname(v[seq_len(nrow(v)), , drop = FALSE]), rbind(c(1, 0, 0), c(0, 1, 0), c(0, 0, 1)))
+  expect_equal(attr(v, "stored"), 2L)
+  expect_equal(asked, list(s[3]))                       # only the sentence the store lacks
+
+  # A store made with another model is not used: every sentence is embedded.
+  sc <- DBI::dbConnect(duckdb::duckdb(), lane_path(cfg, "sentences"))
+  DBI::dbExecute(sc, "UPDATE meta SET model = 'ollama:some-other-model'")
+  DBI::dbDisconnect(sc, shutdown = TRUE)
+  Sys.setFileTime(lane_path(cfg, "sentences"), Sys.time() + 5)
+  expect_null(sentence_store(idx))
+  .search_cache$sent_key <- NULL
+})
+
+test_that("the sentence split the store is built from is the one quotes are chosen from", {
+  t <- "ALL PLAN LETTER 22-008 Page 3 Plans must cover doula services for members who ask. ALL PLAN LETTER 22-008 Page 4 Each plan must report doula use to DHCS every quarter. Short one."
+  x <- excerpt_sentences(t, 3L)
+  expect_equal(x$s, c("Plans must cover doula services for members who ask.",
+                      "Each plan must report doula use to DHCS every quarter."))
+  expect_equal(x$pg, c(3L, 4L))
+  expect_equal(x$src, c(1L, 1L))
+  expect_equal(sentence_key("abc"), digest::digest("abc", algo = "md5", serialize = FALSE))
+})

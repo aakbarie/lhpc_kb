@@ -100,7 +100,19 @@ kb_config <- function() {
     openai_base_url = env_chr("OPENAI_BASE_URL", "https://api.openai.com/v1"),
     ollama_base_url = env_chr("KB_OLLAMA_URL", "http://localhost:11434"),
     azure_endpoint     = env_chr("AZURE_OPENAI_ENDPOINT", ""),
-    azure_api_version  = env_chr("AZURE_OPENAI_API_VERSION", "2024-10-21")
+    azure_api_version  = env_chr("AZURE_OPENAI_API_VERSION", "2024-10-21"),
+
+    # --- learning from use (R/reviews.R) -------------------------------------
+    # Keep each question asked, the letters it returned and how fast, the
+    # letters opened, and what a reader says about the answer, so a change to
+    # search can be measured on real questions (eval/reviewed). Off: nothing
+    # is written and no verdict buttons show.
+    # Hold each embedding lane's vectors in memory (about 70 MB per lane for
+    # 12k passages), so the exact vector scan is a matrix product (~5 ms)
+    # rather than a DuckDB scan (~19 ms). 0 on a host short of memory.
+    vectors_in_memory = env_lgl("KB_VECTORS_IN_MEMORY", TRUE),
+    reviews    = env_lgl("KB_REVIEWS", TRUE),
+    review_dir = env_chr("KB_REVIEW_DIR", file.path(dirname(paths$catalog), "reviews"))
   )
 }
 

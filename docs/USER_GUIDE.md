@@ -231,6 +231,29 @@ Either way, try:
 - the term DHCS uses ("grievance", not "complaint");
 - a letter number, if you know one.
 
+### 3.9 Saying whether search was right
+
+Under the quote, a row asks "Did search find the letter that answers
+this?" Your answer is how search is tested against the questions people
+really ask.
+
+| Choice | When |
+| --- | --- |
+| **Yes** | The first letter, at the page shown, answers your question |
+| **Right letter, wrong page** | Type the right page if you know it |
+| **Another letter answers it** | Type its number, such as APL 23-032, and a page if you know it |
+| **It shows a replaced letter** | Type the letter in force now, if you know it |
+| **No letter answers this** | The letters do not cover your question |
+
+A letter you name must be one APL Search lists, and a page must be one that
+letter has; otherwise the form says so and keeps what you typed. To change
+your answer, select **Change**. Your latest answer for a question is the one
+that counts.
+
+What you search, the letters you open and what you mark are kept on the
+server to test search. A server can turn this off (`KB_REVIEWS=0`,
+Appendix A).
+
 ---
 
 ## 4. Written answers (optional)
@@ -297,6 +320,7 @@ Select **Status** to see each component and what its absence costs.
 | Search index | Search | `fetch_all("dhcs_apl")`, then `ingest_all()` |
 | Embedding model | Search by meaning | Ollama with `nomic-embed-text` |
 | Second embedding model (optional) | Ranking the right letter first more often | `ollama pull embeddinggemma-2:270m-nvfp4-text`; `ingest_all()` builds and updates it |
+| Sentence store (optional) | Speed: without it each search takes about a quarter of a second longer | `Rscript -e 'source("R/lanes.R"); build_sentences()'` (about 6 minutes); `ingest_all()` updates it |
 | Letter graph | Current, superseded and retired status; replacements | `build_graph()` |
 | Letter PDFs | Building and refreshing the index (letters open from the DHCS site) | `fetch_all("dhcs_apl")` |
 | Newest letters | Searching the newest guidance | see 5.2 |
@@ -318,7 +342,9 @@ the Internet Archive's copies, which can lag by weeks.
    `Rscript -e 'source("R/fetch.R"); fetch_all("dhcs_apl")'`
 3. For any still missing, download the PDF from DHCS and save it in
    `data/inbox/`. Run step 2 again.
-4. Index them: `Rscript -e 'source("R/ingest.R"); ingest_all()'`
+4. Index them: `Rscript -e 'source("R/ingest.R"); ingest_all()'`. This
+   also brings the second model's vectors and the sentence store up to
+   date, embedding only what is new.
 5. Rebuild the graph: `Rscript -e 'source("R/graph.R"); build_graph()'`
 
 APL Search notices the rebuilt index and graph on the next search; it does
@@ -372,6 +398,9 @@ Settings are read from `.env` in the project folder. Copy `.env.example` to
 | `KB_VIEWER` | `auto` | Where a letter opens: `auto`, the copy in the data folder when this server has the PDFs and DHCS's own copy when it has none; `local`, only the data folder's copies, for a network that cannot reach dhcs.ca.gov or an app that embeds the page; `dhcs`, always DHCS's copy |
 | `KB_APL_INBOX` | `data/inbox` | Where to save letters downloaded by hand |
 | `LHPC_DATA_DIR` | `data` | Where the index, graph and PDFs are kept |
+| `KB_VECTORS_IN_MEMORY` | `1` | Hold each embedding model's passage vectors in memory (about 70 MB per model), so a search scans them in 5 ms instead of 19; `0` on a host short of memory |
+| `KB_REVIEWS` | `1` | Keep each question, the letters shown and opened, and readers' verdicts, to test search on real questions; `0` keeps nothing and hides the verdict row |
+| `KB_REVIEW_DIR` | `data/reviews` | Where that log is kept |
 
 ## Appendix B. Glossary
 

@@ -32,13 +32,13 @@ are the hard part. Each stage was added only if it moved the evaluation
 | Stage | What it does |
 | --- | --- |
 | Understand | Expands shorthand ("prior auth", "NEMT"), corrects spelling against the letters' own vocabulary, reads letter numbers and past dates ("in 2019"), and notes names the letters never mention ("TRICARE", "OSHA"), which the response then says |
-| Meaning | Embeds the question with two local models (nomic-embed-text and EmbeddingGemma 270M) and scans all 12,118 passages exactly with each: about 25 ms a model, so no approximate index |
+| Meaning | Embeds the question with two local models (nomic-embed-text and EmbeddingGemma 270M) and scans all 12,118 passages exactly with each, as one matrix product over vectors held in memory (5 ms a model), so no approximate index |
 | Words | BM25 over passages, as one SQL query on DuckDB's full-text index (6 ms). Title matches no longer vote (they cost more first places than they won) but still keep a question from being called a weak match |
 | Fuse | Reciprocal rank fusion of the lanes, with a small constant (k = 10) so a lane's first places count for more than many weak agreements |
 | Currency | The supersession graph (160 edges, read from DHCS's own titles) demotes a replaced letter when its replacement is in the index, and follows a superseded letter with its replacement |
 | As of | A question about a past date sees only the letters in force then |
 | Pins and programs | A named letter is pinned; a program map answers renamings ("In Lieu of Services" are now Community Supports) and replacements |
-| Pages | Letters are collapsed to their best page; the response quotes the best sentence from the first letter's three best passages, cited at the page it is on, and says so when its letter has been replaced or retired |
+| Pages | Letters are collapsed to their best page; the response quotes the best sentence from the first letter's three best passages, cited at the page it is on, and says so when its letter has been replaced or retired. Every sentence that can be quoted is embedded ahead of time (the sentence store), so choosing the quote takes 8 ms |
 
 A statement heads the response when the catalog and graph answer outright:
 "APL 21-012 is no longer in effect. It was superseded by APL 23-032 on
@@ -88,10 +88,14 @@ answerable question on either set is.
 | **Shipped** | **0.95** | **0.96** | **0.96** | **0.97** |
 | Before this change | 0.95 | 0.95 | 0.96 | 0.97 |
 
-Median 330 to 370 ms per question on the development Mac (Apple silicon),
-under 500 ms at worst, with both embeddings computed locally. About 180 ms is
-choosing the quoted sentence, which embeds the candidate sentences; the
-ranking itself takes about 110 ms, most of it embedding the question twice.
+Median 74 ms per question on the development Mac (Apple silicon), p90 83 ms,
+140 ms at worst, with both embeddings computed locally; it was 366 ms. Of
+that, about 34 ms is embedding the question with the two models, and a
+question asked again reuses its vectors. Choosing the quote used to embed
+its 25 to 30 candidate sentences while the reader waited (260 ms); the
+sentence store holds all 38,191 of them, looked up by hash in under a
+millisecond. The vector scans moved from DuckDB (19 ms a model) to memory
+(5 ms). Rankings and quotes are identical on both question sets.
 
 What the numbers say:
 
@@ -166,6 +170,32 @@ stays in that session's memory, is never written or logged, and goes only to
 the provider chosen. A shared server can switch this off with
 `KB_ALLOW_OWN_MODEL=0`.
 
+## Learning from use
+
+The question sets above were written by people who knew the letters.
+Readers ask differently, so the app keeps what they ask and lets them say
+whether the answer was right. This is the first step of a learning loop
+modelled on a production policy search, which ranks with a memory of past
+questions, the page that actually answered and popularity. Those reward
+whatever already ranks first, and a prior can only be tested on questions
+it was not built from, so the order here is: capture, grow a held-out set,
+then try each prior against it. Nothing in ranking changes yet.
+
+- **Kept.** Each question; the letters and pages shown and how long search
+  took; the letters opened; and a verdict, if the reader gives one, under the response: *Yes*,
+  *Right letter, wrong page*, *Another letter answers it*, *It shows a
+  replaced letter*, *No letter answers this*. One JSON line per event, in
+  `data/reviews/`. `KB_REVIEWS=0` turns it all off.
+- **Learned from.** Only verdicts, never silence or opens, under three
+  rules: a "wrong" with nothing put in its place is not a label; readers who
+  disagree cancel out and are reported; a correction (the miss no log can
+  show) is kept apart as the most valuable record.
+- **Used.** `Rscript eval/reviewed/build.R` folds verdicts into a question
+  set in the harder set's format, and reports search time as readers saw
+  it and the questions nothing answered well.
+  `Rscript eval/run_eval.R --set reviewed` scores search on it. See
+  [eval/reviewed](eval/reviewed/README.md).
+
 ## Footprint
 
 The index is 160 MB, the letters 162 MB, and the app uses about 400 MB of
@@ -184,8 +214,9 @@ R/readiness.R         what is present, what is missing, how to fix it
 R/fetch*.R            letter acquisition (Internet Archive, DHCS manifest)
 R/ingest.R            PDF to page-anchored passages in DuckDB (ragnar)
 R/graph.R             supersession and citation graph
+R/reviews.R           question log, readers' verdicts and the rules that fold them into labels
 plans/programs.yml    program map: renamings, replacements, components
-eval/                 questions with known answers, and the evaluation
+eval/                 questions with known answers, and the evaluation (eval/reviewed: readers' own)
 tests/                unit tests and end-to-end checks on the built index
 docs/                 user guide, figures, and the multi-plan pipeline write-up
 ```

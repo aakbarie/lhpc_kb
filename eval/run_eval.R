@@ -3,6 +3,7 @@
 #   Rscript eval/run_eval.R                   every configuration, then timings
 #   Rscript eval/run_eval.R --quick           the shipped configuration only
 #   Rscript eval/run_eval.R --set hard [...]  the harder set in eval/hard/
+#   Rscript eval/run_eval.R --set reviewed    readers' own questions (eval/reviewed/)
 #
 # Each question names the letter(s) a good answer rests on (`target`). For
 # each configuration this reports, over the answerable questions:
@@ -41,8 +42,11 @@ source("R/search.R")
 
 argv <- commandArgs(TRUE)
 set <- if ("--set" %in% argv) argv[match("--set", argv) + 1] else "default"
-qfile <- if (set == "hard") "eval/hard/questions.csv" else "eval/questions.csv"
+qfile <- if (set == "default") "eval/questions.csv" else file.path("eval", set, "questions.csv")
+if (!file.exists(qfile)) stop("no question set at ", qfile,
+  if (set == "reviewed") " (build it from the app's log: Rscript eval/reviewed/build.R)", call. = FALSE)
 qs <- utils::read.csv(qfile, colClasses = "character")
+if (!nrow(qs)) stop(qfile, " has no questions yet", call. = FALSE)
 qs$targets <- lapply(qs$target, function(t) trimws(strsplit(t, ";")[[1]]))
 # Letters judged to answer a question as well as its target (harder set).
 jfile <- "eval/hard/judgments.csv"
@@ -109,7 +113,7 @@ configs <- list(
 if (file.exists(file.path(dirname(idx$cfg$store_path), "experiments", "nomic-prefixed.duckdb")))
   configs[["  + nomic with prefixes"]] <- search_opts(vector_lanes = c(both, "nomic-prefixed"), excerpt = FALSE)
 if ("--quick" %in% argv) configs <- configs["+ program map (shipped)"]
-if (set == "hard") configs <- configs[!grepl("graph spread|citation prior", names(configs))]
+if (set != "default") configs <- configs[!grepl("graph spread|citation prior", names(configs))]
 
 all <- do.call(rbind, lapply(names(configs), function(n) { message(n); run_config(n, configs[[n]]) }))
 
@@ -136,20 +140,25 @@ cat("\nMissed at rank 1 (shipped):\n"); print(miss, row.names = FALSE)
 # where the set knows answer pages, page and quote scores.
 words_of <- function(x) setdiff(unique(tolower(unlist(strsplit(gsub("<[^>]+>", " ", x %||% ""), "[^A-Za-z0-9]+")))),
                                 c("", "the", "and", "for", "that", "with", "this", "are", "must", "any", "its", "their", "all", "not", "from", "has", "have", "will", "shall", "may"))
+# Timed as a question asked for the first time: the configurations above
+# embedded every question already, and search keeps recent questions' vectors.
+.search_cache$qvec <- NULL
 full <- lapply(seq_len(nrow(qs)), function(i) {
   res <- search_letters(qs$input[i], idx)
   out <- data.frame(id = qs$id[i], ms = res$trace$total_ms)
   if (!is.null(qs$page))
     out[c("page_linked", "quote_letter", "quote_page", "quote_answers", "hit1_lenient", "found3_lenient", "mrr_lenient")] <- NA
   if (!is.null(qs$page) && qs$target[i] != "NOT_IN_LETTERS") {
-    tg <- qs$targets[[i]]; ans_page <- as.integer(qs$page[i])
+    tg <- qs$targets[[i]]; ans_page <- suppressWarnings(as.integer(qs$page[i]))
     top <- utils::head(res$letters, 3); k <- match(tg[1], top$id)
     shown <- if (is.na(k)) integer() else c(top$page[k], as.integer(strsplit(top$more_pages[k] %||% "", ",")[[1]]))
     ex <- res$excerpt; aw <- words_of(qs$answer_quote[i])
-    out$page_linked <- !is.na(k) && ans_page %in% shown
+    # A reviewed question may know its letter but not its page, and has no
+    # answer quote: those scores are then missing, not zero.
+    out$page_linked <- if (is.na(ans_page)) NA else !is.na(k) && ans_page %in% shown
     out$quote_letter <- !is.null(ex) && ex$id %in% tg
-    out$quote_page <- out$quote_letter && identical(as.integer(ex$page), ans_page)
-    out$quote_answers <- out$quote_letter && length(aw) > 0 && mean(aw %in% words_of(ex$html)) >= 0.6
+    out$quote_page <- if (is.na(ans_page)) NA else out$quote_letter && identical(as.integer(ex$page), ans_page)
+    out$quote_answers <- if (!length(aw)) NA else out$quote_letter && mean(aw %in% words_of(ex$html)) >= 0.6
     out$hit1_lenient <- length(res$letters$id) > 0 && res$letters$id[1] %in% qs$lenient[[i]]
     r <- match(qs$lenient[[i]], res$letters$id)
     out$found3_lenient <- any(!is.na(r) & r <= 3)
@@ -160,12 +169,13 @@ full <- lapply(seq_len(nrow(qs)), function(i) {
 full <- do.call(rbind, full)
 tm <- full$ms
 if ("page_linked" %in% names(full)) {
-  f <- full[!is.na(full$page_linked), ]
+  f <- full[!is.na(full$hit1_lenient), ]
   f$type <- qs$type[match(f$id, qs$id)]
-  pq <- function(d) data.frame(n = nrow(d), `hit@1 lenient` = round(mean(d$hit1_lenient), 2),
-    `top3 lenient` = round(mean(d$found3_lenient), 2), `MRR lenient` = round(mean(d$mrr_lenient), 2),
-    `page linked` = round(mean(d$page_linked), 2), `quote letter` = round(mean(d$quote_letter), 2),
-    `quote page` = round(mean(d$quote_page), 2), `quote answers` = round(mean(d$quote_answers), 2), check.names = FALSE)
+  m <- function(x) if (all(is.na(x))) NA else round(mean(x, na.rm = TRUE), 2)
+  pq <- function(d) data.frame(n = nrow(d), `hit@1 lenient` = m(d$hit1_lenient),
+    `top3 lenient` = m(d$found3_lenient), `MRR lenient` = m(d$mrr_lenient),
+    `page linked` = m(d$page_linked), `quote letter` = m(d$quote_letter),
+    `quote page` = m(d$quote_page), `quote answers` = m(d$quote_answers), check.names = FALSE)
   cat("\nShipped, full pipeline: lenient letter scores, pages and the quote\n")
   print(cbind(type = "all", pq(f)), row.names = FALSE)
   print(do.call(rbind, lapply(split(f, f$type), function(d) cbind(type = d$type[1], pq(d)))), row.names = FALSE)
@@ -173,12 +183,13 @@ if ("page_linked" %in% names(full)) {
 }
 cat(sprintf("\nFull search, warm, %d questions: median %.0f ms, p90 %.0f ms, max %.0f ms\n",
             length(tm), stats::median(tm), stats::quantile(tm, 0.9), max(tm)))
+.search_cache$qvec <- NULL
 res <- search_letters(qs$input[1], idx)
-cat("Stages for one question (ms):", paste(sprintf("%s %s", sub("_ms$", "", grep("_ms$", names(res$trace), value = TRUE)),
+cat("Stages for one question, asked for the first time (ms):", paste(sprintf("%s %s", sub("_ms$", "", grep("_ms$", names(res$trace), value = TRUE)),
     unlist(res$trace[grep("_ms$", names(res$trace))])), collapse = ", "), "\n")
 
 out <- file.path("eval", "results")
 dir.create(out, showWarnings = FALSE)
-f <- file.path(out, format(Sys.time(), paste0(if (set == "hard") "hard" else "eval", "-%Y%m%d-%H%M.csv")))
+f <- file.path(out, format(Sys.time(), paste0(if (set == "default") "eval" else set, "-%Y%m%d-%H%M.csv")))
 utils::write.csv(all, f, row.names = FALSE)
 cat("\nPer-question results:", f, "\n")
