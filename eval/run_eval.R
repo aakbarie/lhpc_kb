@@ -140,6 +140,9 @@ cat("\nMissed at rank 1 (shipped):\n"); print(miss, row.names = FALSE)
 # where the set knows answer pages, page and quote scores.
 words_of <- function(x) setdiff(unique(tolower(unlist(strsplit(gsub("<[^>]+>", " ", x %||% ""), "[^A-Za-z0-9]+")))),
                                 c("", "the", "and", "for", "that", "with", "this", "are", "must", "any", "its", "their", "all", "not", "from", "has", "have", "will", "shall", "may"))
+# Timed as a question asked for the first time: the configurations above
+# embedded every question already, and search keeps recent questions' vectors.
+.search_cache$qvec <- NULL
 full <- lapply(seq_len(nrow(qs)), function(i) {
   res <- search_letters(qs$input[i], idx)
   out <- data.frame(id = qs$id[i], ms = res$trace$total_ms)
@@ -180,8 +183,9 @@ if ("page_linked" %in% names(full)) {
 }
 cat(sprintf("\nFull search, warm, %d questions: median %.0f ms, p90 %.0f ms, max %.0f ms\n",
             length(tm), stats::median(tm), stats::quantile(tm, 0.9), max(tm)))
+.search_cache$qvec <- NULL
 res <- search_letters(qs$input[1], idx)
-cat("Stages for one question (ms):", paste(sprintf("%s %s", sub("_ms$", "", grep("_ms$", names(res$trace), value = TRUE)),
+cat("Stages for one question, asked for the first time (ms):", paste(sprintf("%s %s", sub("_ms$", "", grep("_ms$", names(res$trace), value = TRUE)),
     unlist(res$trace[grep("_ms$", names(res$trace))])), collapse = ", "), "\n")
 
 out <- file.path("eval", "results")

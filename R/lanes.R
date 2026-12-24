@@ -33,6 +33,15 @@ LANE_SPECS <- list(
 
 lane_path <- function(cfg, tag) file.path(dirname(cfg$store_path), "lanes", paste0(tag, ".duckdb"))
 
+#' The model questions are embedded with, named with its provider, as the
+#' sentence store records it.
+main_embed_model <- function(cfg) {
+  m <- cfg$embed_model %||% ""
+  if (!nzchar(m)) m <- switch(cfg$embed_provider %||% "ollama",
+    azure = "text-embedding-3-large", openai = "text-embedding-3-small", "nomic-embed-text")
+  paste0(cfg$embed_provider %||% "ollama", ":", m)
+}
+
 #' The model a lane should be built with, or "" when the lane is switched off.
 lane_model <- function(cfg, tag) {
   if (identical(tag, "gemma")) {
@@ -132,7 +141,94 @@ build_lane <- function(tag, model = lane_model(cfg, tag), prefix = LANE_SPECS[[t
   invisible(path)
 }
 
-#' Every lane this installation builds, after an ingest. A lane that fails
+#' The sentence store: one vector per sentence search may quote, made with
+#' the model that embeds questions, keyed by a hash of the sentence. Without
+#' it, choosing the quote embeds 25-30 sentences while the reader waits,
+#' about two thirds of a search's time; with it, a search embeds only its
+#' question. The vectors are the ones search would have made, so quotes do
+#' not change. Sentences already stored keep their vectors, so after an
+#' ingest only a new letter's sentences are embedded.
+#'
+#'   Rscript -e 'source("R/lanes.R"); build_sentences()'
+build_sentences <- function(cfg = kb_config(), batch = 64L) {
+  if (!exists("excerpt_sentences", mode = "function")) {
+    d <- normalizePath(getwd(), winslash = "/")
+    while (!file.exists(file.path(d, "plans", "registry.yml")) && dirname(d) != d) d <- dirname(d)
+    source(file.path(d, "R", "search.R"))
+  }
+  if (!file.exists(cfg$store_path)) stop("No index at ", cfg$store_path, ". Run ingest_all() first.", call. = FALSE)
+  model <- main_embed_model(cfg)
+  con <- dbConnect(duckdb(), cfg$store_path, read_only = TRUE)
+  ch <- dbGetQuery(con, "SELECT e.page, d.text[e.start:e.end] AS text
+                           FROM embeddings e JOIN documents d USING (doc_id) ORDER BY e.doc_id, e.chunk_id")
+  dbDisconnect(con, shutdown = TRUE)
+  s <- unique(unlist(lapply(seq_len(nrow(ch)), function(j) {
+    x <- excerpt_sentences(ch$text[j], ch$page[j])$s
+    x[lengths(strsplit(x, "\\s+")) >= QUOTE_MIN_WORDS]
+  })))
+  key <- sentence_key(s)
+
+  path <- lane_path(cfg, "sentences")
+  old <- NULL
+  meta <- lane_meta(path)
+  if (!is.null(meta) && identical(meta$model, model)) {
+    oc <- dbConnect(duckdb(), path, read_only = TRUE, array = "matrix")
+    old <- dbGetQuery(oc, "SELECT md5, embedding FROM sent")
+    dbDisconnect(oc, shutdown = TRUE)
+  }
+  reuse <- if (is.null(old)) rep(NA_integer_, length(s)) else match(key, old$md5)
+  todo <- which(is.na(reuse))
+  message(sprintf("sentences (%s): %d to quote from, %d to embed", model, length(s), length(todo)))
+
+  # The same call search makes for a question, so the vectors are the same.
+  embed <- if (identical(cfg$embed_provider, "ollama")) {
+    m <- sub("^ollama:", "", model)
+    function(x) httr2::request(paste0(sub("/+$", "", cfg$ollama_base_url), "/api/embed")) |>
+      httr2::req_body_json(list(model = m, input = as.list(x), keep_alive = -1)) |>
+      httr2::req_timeout(600) |> httr2::req_retry(max_tries = 3) |>
+      httr2::req_perform() |> httr2::resp_body_json(simplifyVector = TRUE) |> _$embeddings
+  } else kb_embedder(cfg)
+  em <- NULL
+  if (!is.null(old) && any(!is.na(reuse))) {
+    o <- as.matrix(old$embedding)
+    em <- matrix(NA_real_, length(s), ncol(o))
+    em[!is.na(reuse), ] <- o[reuse[!is.na(reuse)], , drop = FALSE]
+  }
+  t0 <- Sys.time()
+  for (b in split(todo, ceiling(seq_along(todo) / batch))) {
+    e <- embed(s[b])
+    if (is.null(em)) em <- matrix(NA_real_, length(s), ncol(e))
+    em[b, ] <- e
+    done <- match(b[length(b)], todo)
+    if (done %% (batch * 100) < batch)
+      message(sprintf("sentences: %d/%d, %.1f min", done, length(todo), as.numeric(Sys.time() - t0, units = "mins")))
+  }
+  dims <- ncol(em)
+
+  # Written beside the old file and moved over it, as a lane is.
+  dir.create(dirname(path), showWarnings = FALSE, recursive = TRUE)
+  tmp <- paste0(path, ".building")
+  unlink(c(tmp, paste0(tmp, ".wal")))
+  oc <- dbConnect(duckdb(), tmp)
+  dbExecute(oc, sprintf("CREATE TABLE sent (md5 VARCHAR, embedding FLOAT[%d])", dims))
+  df <- data.frame(md5 = key)
+  df$embedding <- lapply(seq_len(nrow(em)), function(i) em[i, ])
+  duckdb::duckdb_register(oc, "tmp", df)
+  dbExecute(oc, sprintf("INSERT INTO sent SELECT md5, embedding::FLOAT[%d] FROM tmp", dims))
+  # A search looks up 25-30 sentences by hash: 0.6 ms with this index, 27
+  # without (the scan reads every vector to return a few).
+  dbExecute(oc, "CREATE UNIQUE INDEX sent_md5 ON sent (md5)")
+  dbWriteTable(oc, "meta", data.frame(model = model, sentences = length(s), dims = dims,
+                                      built = format(Sys.time(), "%Y-%m-%d %H:%M:%S")))
+  dbDisconnect(oc, shutdown = TRUE)
+  file.rename(tmp, path)
+  message(sprintf("sentences: %d embedded, %d kept, %.1f min -> %s", length(todo), length(s) - length(todo),
+                  as.numeric(Sys.time() - t0, units = "mins"), path))
+  invisible(path)
+}
+
+#' Every lane this installation builds, and the sentence store, after an
+#' ingest. A lane that fails
 #' (Ollama down, model not pulled) is reported and skipped: search works
 #' without it, a little less well.
 build_lanes <- function(cfg = kb_config()) {
@@ -142,4 +238,7 @@ build_lanes <- function(cfg = kb_config()) {
       message(sprintf("%s lane not built: %s. Search runs without it; build it later with build_lane(\"%s\").",
                       tag, conditionMessage(e), tag)))
   }
+  tryCatch(build_sentences(cfg), error = function(e)
+    message(sprintf("Sentence store not built: %s. Search runs without it, slower; build it later with build_sentences().",
+                    conditionMessage(e))))
 }

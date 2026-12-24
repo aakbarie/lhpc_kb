@@ -680,6 +680,20 @@ normalize_question <- function(q, idx, short_words = 3) {
 #' that follows a pause. NULL when no embedder answers; search then runs on
 #' titles (and BM25, if enabled) alone.
 embed_question <- function(text, cfg, model = NULL) {
+  # A question asked again (a suggestion, a shared link, a resubmission)
+  # reuses its vector: the same model and text always give the same one.
+  key <- if (length(text) == 1) paste(model %||% main_embed_model(cfg), text, sep = "\r")
+  if (!is.null(key) && !is.null(hit <- .search_cache$qvec[[key]])) return(hit)
+  v <- embed_question_now(text, cfg, model)
+  if (!is.null(key) && !is.null(v)) {
+    if (!is.list(.search_cache$qvec) || length(.search_cache$qvec) >= 500)
+      .search_cache$qvec <- utils::tail(.search_cache$qvec %||% list(), 250)
+    .search_cache$qvec[[key]] <- v
+  }
+  v
+}
+
+embed_question_now <- function(text, cfg, model = NULL) {
   if (identical(cfg$embed_provider, "ollama") || !is.null(model)) {
     model <- model %||% (if (nzchar(cfg$embed_model)) cfg$embed_model else "nomic-embed-text")
     # After a failure, rest that model for a minute rather than make every
@@ -722,10 +736,44 @@ note_embed_problem <- function(p) {
   invisible(p)
 }
 
+#' A lane's vectors held in memory at unit length, with each passage's
+#' letter, page and date, so an exact scan is one matrix product: ~5 ms for
+#' 12k passages, against ~19 ms for DuckDB's scan. About 70 MB per lane;
+#' KB_VECTORS_IN_MEMORY=0 scans in DuckDB instead. Loaded on first use and
+#' again when the file changes.
+lane_matrix <- function(idx, lane, file, from) {
+  if (identical(idx$cfg$vectors_in_memory, FALSE)) return(NULL)
+  key <- paste(file, file.mtime(file))
+  hit <- .search_cache$mem[[lane]]
+  if (!is.null(hit) && identical(hit$key, key)) return(hit)
+  r <- tryCatch(dbGetQuery(idx$con, sprintf(
+    "SELECT x.doc_id, x.chunk_id, e.policy_number AS id, e.page, e.date_published AS issued, x.embedding
+       FROM %s x JOIN embeddings e ON e.doc_id = x.doc_id AND e.chunk_id = x.chunk_id
+      WHERE e.plan_id = '%s' ORDER BY x.doc_id, x.chunk_id", from, SEARCH_SOURCE)), error = function(e) NULL)
+  if (is.null(r) || !nrow(r)) return(NULL)
+  M <- as.matrix(r$embedding)
+  M <- M / pmax(sqrt(rowSums(M^2)), 1e-12)
+  r$embedding <- NULL
+  if (!is.list(.search_cache$mem)) .search_cache$mem <- list()
+  .search_cache$mem[[lane]] <- list(key = key, meta = r, M = M)
+  .search_cache$mem[[lane]]
+}
+
+#' Cosine distance from the question to every passage in a lane held in memory.
+matrix_scan <- function(m, qv, max_issued = NULL) {
+  v <- m$meta
+  v$d <- 1 - as.numeric(m$M %*% (qv / sqrt(sum(qv^2))))
+  if (!is.null(max_issued)) v <- v[!is.na(v$issued) & v$issued <= max_issued, , drop = FALSE]
+  v$issued <- NULL
+  v
+}
+
 #' Cosine distance from the question to every passage, exactly. An HNSW
-#' index would be faster still, but an exact scan of 12k passages is ~20 ms,
-#' always correct, and takes any filter without a recall penalty.
+#' index would be faster still, but an exact scan of 12k passages is ~5 ms
+#' in memory, always correct, and takes any filter without a recall penalty.
 vector_lane <- function(idx, qv, max_issued = NULL) {
+  m <- lane_matrix(idx, "main", idx$cfg$store_path, "embeddings")
+  if (!is.null(m) && ncol(m$M) == length(qv)) return(matrix_scan(m, qv, max_issued))
   lit <- paste0("[", paste(sprintf("%.7g", qv), collapse = ","), "]::FLOAT[", length(qv), "]")
   where <- sprintf("plan_id = '%s'", SEARCH_SOURCE)
   if (!is.null(max_issued)) where <- paste0(where, sprintf(" AND date_published <= '%s'", max_issued))
@@ -765,6 +813,8 @@ side_lane <- function(idx, tag, qv, max_issued = NULL) {
   alias <- paste0("x_", gsub("[^a-z0-9]", "_", tolower(tag)))
   have <- dbGetQuery(idx$con, "SELECT database_name FROM duckdb_databases()")$database_name
   if (!alias %in% have) dbExecute(idx$con, sprintf("ATTACH '%s' AS %s (READ_ONLY)", path, alias))
+  m <- lane_matrix(idx, tag, path, paste0(alias, ".emb"))
+  if (!is.null(m) && ncol(m$M) == length(qv)) return(matrix_scan(m, qv, max_issued))
   lit <- paste0("[", paste(sprintf("%.7g", qv), collapse = ","), "]::FLOAT[", length(qv), "]")
   where <- sprintf("e.plan_id = '%s'", SEARCH_SOURCE)
   if (!is.null(max_issued)) where <- paste0(where, sprintf(" AND e.date_published <= '%s'", max_issued))
@@ -1000,37 +1050,107 @@ tableish <- function(s, min_words = 30, share = 0.08) {
   }, TRUE, USE.NAMES = FALSE)
 }
 
+#' The sentences a quote may be taken from: each with the passage it came
+#' from, the page it is on, and where it stood. The sentence store
+#' (build_sentences() in R/lanes.R) is built from this same split, so a
+#' sentence search would quote is a sentence the store holds.
+excerpt_sentences <- function(text, page = rep(NA_integer_, length(text))) {
+  segs <- lapply(seq_along(text), function(j) page_segments(text[j], page[j]))
+  per <- lapply(segs, function(g) lapply(g$text, split_sentences))
+  list(s = as.character(unlist(lapply(per, function(pp) unlist(lapply(pp, as.character))))),
+       src = unlist(lapply(seq_along(per), function(j) rep(j, sum(lengths(per[[j]]))))),
+       pg = unlist(lapply(seq_along(per), function(j) rep(segs[[j]]$page, lengths(per[[j]])))),
+       pos = unlist(lapply(per, function(pp) unlist(lapply(pp, function(x) attr(x, "pos") %||% integer())))))
+}
+
+#' A fragment of a list ("3) Enhanced Coordination of Care;") matches the
+#' words but says nothing; only whole statements are quoted, or embedded.
+QUOTE_MIN_WORDS <- 8L
+
+sentence_key <- function(s) vapply(s, digest::digest, "", algo = "md5", serialize = FALSE, USE.NAMES = FALSE)
+
+#' The sentence store, attached to the index's connection, or NULL when there
+#' is none built with the model that embeds questions. Re-checked only when
+#' the file changes; a rebuilt store is a new file, so the old one is let go.
+sentence_store <- function(idx) {
+  path <- lane_path(idx$cfg, "sentences")
+  if (!file.exists(path)) return(NULL)
+  key <- paste(path, file.mtime(path))
+  have <- function() dbGetQuery(idx$con, "SELECT database_name FROM duckdb_databases()")$database_name
+  if (!identical(.search_cache$sent_key, key)) {
+    if ("x_sentences" %in% have()) try(dbExecute(idx$con, "DETACH x_sentences"), silent = TRUE)
+    meta <- lane_meta(path)
+    .search_cache$sent_ok <- !is.null(meta) && identical(meta$model, main_embed_model(idx$cfg))
+    .search_cache$sent_key <- key
+  }
+  if (!isTRUE(.search_cache$sent_ok)) return(NULL)
+  if (!"x_sentences" %in% have())
+    ok <- tryCatch(dbExecute(idx$con, sprintf("ATTACH '%s' AS x_sentences (READ_ONLY)", path)), error = function(e) NULL)
+  "x_sentences"
+}
+
+#' Vectors for sentences, one row each: from the sentence store where it has
+#' them, embedded now where it does not (a letter added since the store was
+#' built). A row stays NA only when neither has it.
+sentence_vectors <- function(idx, s) {
+  out <- NULL
+  hits <- 0L
+  db <- if (!is.null(idx$con)) sentence_store(idx)
+  if (!is.null(db)) {
+    k <- sentence_key(s)
+    r <- tryCatch(dbGetQuery(idx$con, sprintf("SELECT md5, embedding FROM %s.sent WHERE md5 IN (%s)",
+                                              db, paste0("'", unique(k), "'", collapse = ","))),
+                  error = function(e) NULL)
+    if (!is.null(r) && nrow(r)) {
+      em <- as.matrix(r$embedding)
+      i <- match(k, r$md5)
+      out <- matrix(NA_real_, length(s), ncol(em))
+      out[!is.na(i), ] <- em[i[!is.na(i)], , drop = FALSE]
+      hits <- sum(!is.na(i))
+    }
+  }
+  miss <- if (is.null(out)) seq_along(s) else which(is.na(out[, 1]))
+  if (length(miss)) {
+    v <- embed_question(s[miss], idx$cfg)
+    if (!is.null(v) && nrow(v) == length(miss) && (is.null(out) || ncol(v) == ncol(out))) {
+      if (is.null(out)) out <- matrix(NA_real_, length(s), ncol(v))
+      out[miss, ] <- v
+    }
+  }
+  attr(out, "stored") <- hits
+  out
+}
+
 #' The sentences on the top page that answer the question best: closest in
-#' meaning (one batched embedding call), with shared words as a tie-breaker.
+#' meaning, with shared words as a tie-breaker. Sentence vectors come from
+#' the sentence store, so a search embeds only its question.
 best_excerpt <- function(idx, question, text, qv = NULL, n = 2, weight = rep(1, length(text)),
                          page = rep(NA_integer_, length(text))) {
   # Several passages may compete: each sentence remembers which passage and
   # which page it came from, and a passage's weight (lower for a letter no
   # longer in effect) scales its sentences' scores.
-  segs <- lapply(seq_along(text), function(j) page_segments(text[j], page[j]))
-  per <- lapply(segs, function(g) lapply(g$text, split_sentences))
-  src <- unlist(lapply(seq_along(per), function(j) rep(j, sum(lengths(per[[j]])))))
-  pg <- unlist(lapply(seq_along(per), function(j) rep(segs[[j]]$page, lengths(per[[j]]))))
-  pos <- unlist(lapply(per, function(pp) unlist(lapply(pp, function(x) attr(x, "pos") %||% integer()))))
-  s <- unlist(lapply(per, function(pp) unlist(lapply(pp, as.character))))
+  x <- excerpt_sentences(text, page)
+  s <- x$s; src <- x$src; pg <- x$pg; pos <- x$pos
   if (!length(s)) return(NULL)
   terms <- unique(stem_terms(content_terms(question)))
   lex <- vapply(s, function(x) {
     st <- stem_terms(content_terms(x))
     if (!length(terms)) 0 else mean(terms %in% st)
   }, 0)
-  # A fragment of a list ("3) Enhanced Coordination of Care;") matches the
-  # words but says nothing; quote whole statements. Only those are embedded.
   words <- lengths(strsplit(s, "\\s+"))
-  quotable <- which(words >= 8)
+  quotable <- which(words >= QUOTE_MIN_WORDS)
   sem <- rep(0, length(s))
+  stored <- 0L
   if (!is.null(qv) && length(quotable)) {
-    sv <- embed_question(s[quotable], idx$cfg)
-    if (!is.null(sv) && nrow(sv) == length(quotable))
-      sem[quotable] <- as.numeric(sv %*% qv) / (sqrt(rowSums(sv^2)) * sqrt(sum(qv^2)))
+    sv <- sentence_vectors(idx, s[quotable])
+    if (!is.null(sv) && ncol(sv) == length(qv)) {
+      sim <- as.numeric(sv %*% qv) / (sqrt(rowSums(sv^2)) * sqrt(sum(qv^2)))
+      sem[quotable] <- ifelse(is.na(sim), 0, sim)
+      stored <- attr(sv, "stored")
+    }
   }
   score <- (sem + 0.3 * lex) * weight[src]
-  score[words < 8] <- -Inf
+  score[words < QUOTE_MIN_WORDS] <- -Inf
   # A table flattened into text quotes badly, but may be the only place a
   # number is stated (the timely access standards are a table): it competes
   # at a discount rather than not at all.
@@ -1047,7 +1167,8 @@ best_excerpt <- function(idx, question, text, qv = NULL, n = 2, weight = rep(1, 
   if (n > 1 && i < length(s) && src[i + 1] == src[i] && identical(pg[i + 1], pg[i]) &&
       pos[i + 1] == pos[i] + 1L && nchar(s[i]) < 160)
     pick <- c(i, i + 1)
-  list(text = paste(s[pick], collapse = " "), from = src[i], page = pg[i])
+  list(text = paste(s[pick], collapse = " "), from = src[i], page = pg[i],
+       sentences = length(quotable), stored = stored)
 }
 
 #' Under a quote from a letter no longer in effect: say so, there.
@@ -1366,6 +1487,8 @@ search_letters <- function(question, idx = apl_index(), k = 8, opts = search_opt
       }
     }
     ex <- best_excerpt(idx, norm$text, cand$text, qv, weight = cand$w, page = cand$page)
+    res$trace$excerpt_sentences <- ex$sentences
+    res$trace$excerpt_stored <- ex$stored
     if (!is.null(ex)) {
       r <- cand[ex$from, , drop = FALSE]
       res$excerpt <- list(id = r$id, page = if (is.na(ex$page)) r$page else ex$page, filename = r$filename,

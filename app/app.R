@@ -46,7 +46,11 @@ IDX <- apl_index(CFG)
 # running app picks up new letters without a restart.
 index_stamp <- function() paste(file.mtime(c(CFG$store_path, graph_path(CFG))), collapse = "|")
 current_index <- function() { IDX <<- apl_index(CFG); IDX }
-if (ready(READY, "embed")) invisible(embed_question("warm up", CFG))   # load the model now, not on the first search
+# One search now, so the first reader's is as fast as the rest: it loads both
+# embedding models, reads each lane's vectors into memory and opens the
+# sentence store (about half a second).
+if (!is.null(IDX$con)) invisible(tryCatch(search_letters("Who qualifies for Enhanced Care Management?", IDX),
+                                          error = function(e) NULL))
 
 # What readers ask and say about the answers, kept to measure search on real
 # questions (R/reviews.R, eval/reviewed). KB_REVIEWS=0 turns it off.

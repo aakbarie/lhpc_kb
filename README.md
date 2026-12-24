@@ -32,13 +32,13 @@ are the hard part. Each stage was added only if it moved the evaluation
 | Stage | What it does |
 | --- | --- |
 | Understand | Expands shorthand ("prior auth", "NEMT"), corrects spelling against the letters' own vocabulary, reads letter numbers and past dates ("in 2019"), and notes names the letters never mention ("TRICARE", "OSHA"), which the response then says |
-| Meaning | Embeds the question with two local models (nomic-embed-text and EmbeddingGemma 270M) and scans all 12,118 passages exactly with each: about 25 ms a model, so no approximate index |
+| Meaning | Embeds the question with two local models (nomic-embed-text and EmbeddingGemma 270M) and scans all 12,118 passages exactly with each, as one matrix product over vectors held in memory (5 ms a model), so no approximate index |
 | Words | BM25 over passages, as one SQL query on DuckDB's full-text index (6 ms). Title matches no longer vote (they cost more first places than they won) but still keep a question from being called a weak match |
 | Fuse | Reciprocal rank fusion of the lanes, with a small constant (k = 10) so a lane's first places count for more than many weak agreements |
 | Currency | The supersession graph (160 edges, read from DHCS's own titles) demotes a replaced letter when its replacement is in the index, and follows a superseded letter with its replacement |
 | As of | A question about a past date sees only the letters in force then |
 | Pins and programs | A named letter is pinned; a program map answers renamings ("In Lieu of Services" are now Community Supports) and replacements |
-| Pages | Letters are collapsed to their best page; the response quotes the best sentence from the first letter's three best passages, cited at the page it is on, and says so when its letter has been replaced or retired |
+| Pages | Letters are collapsed to their best page; the response quotes the best sentence from the first letter's three best passages, cited at the page it is on, and says so when its letter has been replaced or retired. Every sentence that can be quoted is embedded ahead of time (the sentence store), so choosing the quote takes 8 ms |
 
 A statement heads the response when the catalog and graph answer outright:
 "APL 21-012 is no longer in effect. It was superseded by APL 23-032 on
@@ -88,10 +88,14 @@ answerable question on either set is.
 | **Shipped** | **0.95** | **0.96** | **0.96** | **0.97** |
 | Before this change | 0.95 | 0.95 | 0.96 | 0.97 |
 
-Median 330 to 370 ms per question on the development Mac (Apple silicon),
-under 500 ms at worst, with both embeddings computed locally. About 180 ms is
-choosing the quoted sentence, which embeds the candidate sentences; the
-ranking itself takes about 110 ms, most of it embedding the question twice.
+Median 74 ms per question on the development Mac (Apple silicon), p90 83 ms,
+140 ms at worst, with both embeddings computed locally; it was 366 ms. Of
+that, about 34 ms is embedding the question with the two models, and a
+question asked again reuses its vectors. Choosing the quote used to embed
+its 25 to 30 candidate sentences while the reader waited (260 ms); the
+sentence store holds all 38,191 of them, looked up by hash in under a
+millisecond. The vector scans moved from DuckDB (19 ms a model) to memory
+(5 ms). Rankings and quotes are identical on both question sets.
 
 What the numbers say:
 
